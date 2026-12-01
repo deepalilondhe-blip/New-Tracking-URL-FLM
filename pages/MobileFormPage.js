@@ -1655,7 +1655,7 @@ class MobileFormPage {
       await this.page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => { });
 
       const startTime = Date.now();
-      const timeout = 12000; // Poll for max 12 seconds
+      const timeout = process.env.EXTENDED_TIMEOUT ? parseInt(process.env.EXTENDED_TIMEOUT) : 12000;
       while (Date.now() - startTime < timeout) {
         const currentUrl = this.page.url();
         try {
@@ -1755,9 +1755,19 @@ class MobileFormPage {
         if (domId) leadId = domId;
       }
 
-      if (leadId && !/^[a-zA-Z0-9-]{8,36}$/.test(leadId.trim())) {
-        console.warn(`⚠️ [Mobile extractLeadId] Extracted ID "${leadId}" is invalid format (not 8 to 36-char alphanumeric). Ignoring.`);
-        leadId = null;
+      if (leadId) {
+        const cleanLead = leadId.trim();
+        const lowerLead = cleanLead.toLowerCase();
+        if (
+          !/^[a-zA-Z0-9-]{8,36}$/.test(cleanLead) ||
+          lowerLead.includes('ckm') ||
+          lowerLead.includes('test') ||
+          lowerLead.includes('invalid') ||
+          lowerLead === 'duplicate'
+        ) {
+          console.warn(`⚠️ [Mobile extractLeadId] Extracted ID "${leadId}" is invalid or synthetic. Ignoring.`);
+          leadId = null;
+        }
       }
 
       if (leadId) {

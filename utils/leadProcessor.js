@@ -51,7 +51,15 @@ function formatDate() {
 function isValidLeadId(leadId) {
   if (!leadId) return false;
   const normalized = String(leadId).trim().toUpperCase();
-  if (normalized === 'DUPLICATE') return false;
+  if (
+    normalized === 'DUPLICATE' ||
+    normalized === '—' ||
+    normalized.includes('CKM') ||
+    normalized.includes('TEST') ||
+    normalized.includes('INVALID')
+  ) {
+    return false;
+  }
   // Expected style: 8 to 36-char alphanumeric (supports GUIDs & MD5 transaction IDs)
   return /^[A-Z0-9-]{8,36}$/.test(normalized);
 }
@@ -546,16 +554,16 @@ async function processLead(brandConfig, page) {
       leadIdToUse = process.env.OVERRIDE_LEAD_ID;
       console.log(`🔌 [Override] Applying custom Lead ID: ${leadIdToUse}`);
     } else if (!leadId) {
-      console.warn('⚠️ No Lead ID found. This is likely a duplicate lead submission redirected to a static thank you page. Generating synthetic Lead ID.');
-      const syntheticId = `CKM${String(Math.floor(Math.random()*100000)).padStart(5,'0')}`;
-      leadIdToUse = syntheticId;
-      hasLeadId = true;
-      isSyntheticLeadId = true;
+      leadIdToUse = null;
+      throw new Error('No valid Lead ID found on Thank You page (rejected synthetic/invalid Lead ID)');
     }
 
     if (!isValidLeadId(leadIdToUse)) {
+      const rejectedId = leadIdToUse;
+      leadIdToUse = null;
       leadIdFormatValid = false;
-      console.error(`❌ Invalid Lead ID format detected: ${leadIdToUse}. Expected 8-char alphanumeric with letters and digits (example: ACAAA01E).`);
+      console.error(`❌ Invalid Lead ID detected: ${rejectedId}. Rejecting run so it can be retried cleanly.`);
+      throw new Error(`Invalid Lead ID: ${rejectedId}`);
     }
 
     console.log(`✅ Lead captured: ${leadIdToUse}`);

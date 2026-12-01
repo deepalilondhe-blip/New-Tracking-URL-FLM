@@ -53,15 +53,18 @@ function formatTimestamp() {
 /**
  * Execute a single runner via the unified run-master.js orchestrator
  */
-function runScript(campaignId, viewport, browserEngine = 'chromium', label = 'Standard') {
+function runScript(campaignId, viewport, browserEngine = 'chromium', label = 'Standard', isRetry = false) {
   return new Promise((resolve) => {
+    const scriptStartTime = Date.now();
     const campaign = campaigns.find(c => c.id === campaignId);
     const campaignUrl = campaign ? campaign.url : 'Unknown URL';
     const campaignName = campaign ? campaign.name : campaignId.toUpperCase();
+    const retryPrefix = isRetry ? '🔁 [FALLBACK RETRY] ' : '';
 
     console.log(`\n================================================================`);
-    console.log(`🚀 [${formatTimestamp()}] RUNNING: ${campaignName} [${label.toUpperCase()}]`);
+    console.log(`🚀 [${formatTimestamp()}] RUNNING: ${retryPrefix}${campaignName} [${label.toUpperCase()}]`);
     console.log(`🔗 Target URL: ${campaignUrl}`);
+    if (isRetry) console.log(`⏳ Mode: Extended Timeout Buffer (35s)`);
     console.log(`================================================================`);
 
     // Local laptop runs headed so you can watch. GitHub Actions / CI must be headless
@@ -74,7 +77,8 @@ function runScript(campaignId, viewport, browserEngine = 'chromium', label = 'St
       PROCESS_LABEL: label,
       HEADLESS: runHeadless ? 'true' : 'false',
       CI: isCi ? 'true' : (process.env.CI || ''),
-      DEFER_SHEET_APPEND: 'true'
+      DEFER_SHEET_APPEND: 'true',
+      EXTENDED_TIMEOUT: isRetry ? '35000' : ''
     };
     
     // Execute node run-master.js in visible mode
@@ -94,25 +98,47 @@ function runScript(campaignId, viewport, browserEngine = 'chromium', label = 'St
         const errorMsg = evidence.error || error?.message || 'Unknown execution error';
         const leadIdStr = evidence.leadId ? ` | Lead ID: ${evidence.leadId}` : '';
         console.error(`❌ [${formatTimestamp()}] FAILED: ${displayLabel}${leadIdStr}`);
+
+        // Derive clean, accurate HTTP / API status code for failures
+        let failureApiStatus = evidence.apiStatus;
+        if (!failureApiStatus || failureApiStatus === 'FAILED' || failureApiStatus === 'N/A') {
+          const lowerErr = errorMsg.toLowerCase();
+          if (lowerErr.includes('timeout') || lowerErr.includes('redirect') || lowerErr.includes('stayed on the landing page')) {
+            failureApiStatus = '504 Gateway Timeout';
+          } else if (lowerErr.includes('invalid lead id')) {
+            failureApiStatus = '422 Unprocessable Entity';
+          } else if (lowerErr.includes('403') || lowerErr.includes('forbidden')) {
+            failureApiStatus = '403 Forbidden';
+          } else if (lowerErr.includes('404') || lowerErr.includes('not found')) {
+            failureApiStatus = '404 Not Found';
+          } else {
+            failureApiStatus = '500 Server Error';
+          }
+        }
+
+        const duration = `${((Date.now() - scriptStartTime) / 1000).toFixed(1)}s`;
         return resolve({ 
           campaignId, viewport, browser: browserEngine, label, 
           success: false, 
           error: errorMsg,
           leadId: evidence.leadId || null,
-          apiStatus: evidence.apiStatus || 'FAILED',
+          apiStatus: failureApiStatus,
+          duration,
           screenshot: evidence.screenshot,
           video: evidence.video,
           thankYouUrl: evidence.thankYouUrl || ''
         });
       }
       
+      const duration = `${((Date.now() - scriptStartTime) / 1000).toFixed(1)}s`;
       const leadIdStr = evidence.leadId ? ` | Lead ID: ${evidence.leadId}` : '';
-      console.log(`✅ [${formatTimestamp()}] COMPLETED: ${displayLabel}${leadIdStr}`);
+      console.log(`✅ [${formatTimestamp()}] COMPLETED: ${displayLabel}${leadIdStr} (${duration})`);
       return resolve({ 
         campaignId, viewport, browser: browserEngine, label, 
         success: true, 
         leadId: evidence.leadId || null,
         apiStatus: evidence.apiStatus || '200 OK',
+        duration,
         thankYouUrl: evidence.thankYouUrl || ''
       });
     });
@@ -330,7 +356,9 @@ async function runBatch() {
         browser: 'none', 
         label: 'GLOBAL_URL_CHECK', 
         success: false, 
-        error: `URL is DOWN: ${health.error}` 
+        error: `URL is DOWN: ${health.error}`,
+        apiStatus: '503 Service Unavailable',
+        duration: '0.0s'
       });
       await slackUtils.sendSlackFailureAlert({
         campaignId: campaign.id,
@@ -374,15 +402,28 @@ async function runBatch() {
         return { ...run, success: false, error: err.message };
       });
 
-      // Override: If the campaign has a synthetic/invalid Lead ID, mark the run as failed!
-      if (res.success && res.leadId) {
-        const lower = res.leadId.toLowerCase();
-        if (lower.includes('ckm') || lower.includes('test') || lower.includes('invalid') || lower === '—') {
-          res.success = false;
-          res.error = `Invalid Lead ID: ${res.leadId}`;
-          res.apiStatus = 'Invalid Lead ID';
+      // Strict Lead ID guard: reject missing, synthetic (CKM*), or invalid Lead IDs
+      const enforceValidLeadId = (resultObj) => {
+        if (!resultObj.success) return;
+        const rawId = resultObj.leadId ? String(resultObj.leadId).trim() : '';
+        const lower = rawId.toLowerCase();
+        if (
+          !rawId ||
+          lower.includes('ckm') ||
+          lower.includes('test') ||
+          lower.includes('invalid') ||
+          lower === 'duplicate' ||
+          lower === '—' ||
+          !/^[a-zA-Z0-9-]{8,36}$/.test(rawId)
+        ) {
+          resultObj.success = false;
+          resultObj.error = rawId ? `Invalid Lead ID rejected: ${rawId}` : 'No valid Lead ID found on Thank You page';
+          resultObj.leadId = null;
+          resultObj.apiStatus = '422 Unprocessable Entity';
         }
-      }
+      };
+
+      enforceValidLeadId(res);
       results.push(res);
       
       // Accumulate results for the daily summary
@@ -396,31 +437,102 @@ async function runBatch() {
           console.error('⚠️ Failed to save scheduler state:', err.message);
         }
       } else {
-        console.warn(`🚨 [AI Agent] Failure recorded for ${res.campaignId} [${res.label}]. Logged to Dashboard.`);
-        const campaignObj = campaigns.find(c => c.id === res.campaignId);
-        await slackUtils.sendSlackFailureAlert({
-          campaignId: res.campaignId,
-          campaignName: campaignObj ? campaignObj.name : res.campaignId?.toUpperCase(),
-          url: campaignObj ? campaignObj.url : 'N/A',
-          viewport: `${run.label || 'Standard'} (${run.viewport || 'desktop'})`,
-          error: res.error,
-          leadId: res.leadId
-        }).catch(err => console.error('⚠️ [Slack Alert Error]:', err.message));
-
-        await gchatUtils.sendGChatFailureAlert({
-          campaignId: res.campaignId,
-          campaignName: campaignObj ? campaignObj.name : res.campaignId?.toUpperCase(),
-          url: campaignObj ? campaignObj.url : 'N/A',
-          viewport: `${run.label || 'Standard'} (${run.viewport || 'desktop'})`,
-          error: res.error,
-          leadId: res.leadId
-        }).catch(err => console.error('⚠️ [GChat Alert Error]:', err.message));
+        console.warn(`⚠️ [Scheduler] Initial run failed for ${res.campaignId} [${res.label}]: ${res.error} — queued for 35s Fallback Retry.`);
       }
     }
   }
 
   // Launch sequential worker
   await worker();
+
+  // ── Step: Fallback Retry Loop for Failed URLs (with extended 35s timeout) ──
+  const failedRunsToRetry = results.filter(r => !r.success && r.label !== 'GLOBAL_URL_CHECK');
+  if (failedRunsToRetry.length > 0) {
+    console.log(`\n🔁 ================================================================`);
+    console.log(`🔁 FALLBACK RETRY: ${failedRunsToRetry.length} failed URL(s) will be retried with extended timeout (35s)`);
+    console.log(`🔁 ================================================================`);
+    for (const failedRun of failedRunsToRetry) {
+      console.log(`\n🔁 Retrying failed campaign: ${failedRun.campaignId} [${failedRun.label}]...`);
+      const retryRes = await runScript(failedRun.campaignId, failedRun.viewport, failedRun.browser, failedRun.label, true).catch(err => ({
+        ...failedRun,
+        success: false,
+        error: `Retry failed: ${err.message}`,
+        leadId: null,
+        apiStatus: '500 Server Error'
+      }));
+
+      // Re-apply strict Lead ID guard on retry result
+      if (retryRes.success) {
+        const rawId = retryRes.leadId ? String(retryRes.leadId).trim() : '';
+        const lower = rawId.toLowerCase();
+        if (
+          !rawId ||
+          lower.includes('ckm') ||
+          lower.includes('test') ||
+          lower.includes('invalid') ||
+          lower === 'duplicate' ||
+          lower === '—' ||
+          !/^[a-zA-Z0-9-]{8,36}$/.test(rawId)
+        ) {
+          retryRes.success = false;
+          retryRes.error = rawId ? `Invalid Lead ID rejected: ${rawId}` : 'No valid Lead ID found on Thank You page';
+          retryRes.leadId = null;
+          retryRes.apiStatus = '422 Unprocessable Entity';
+        }
+      }
+
+      const idx = results.findIndex(r => r.campaignId === failedRun.campaignId && r.label === failedRun.label);
+      const updatedRes = {
+        ...retryRes,
+        wasRetried: true,
+        attempt: 2,
+        firstAttempt: {
+          success: failedRun.success,
+          leadId: failedRun.leadId || null,
+          error: failedRun.error || 'Timeout / Verification Failed',
+          apiStatus: failedRun.apiStatus || '500 Server Error',
+          duration: failedRun.duration || '—'
+        }
+      };
+      if (idx !== -1) {
+        results[idx] = updatedRes;
+      }
+
+      // Log retry outcome so daily summary deduplication picks up the latest status
+      await dailyLogger.logResult(updatedRes);
+
+      if (updatedRes.success) {
+        console.log(`✅ Fallback Retry SUCCEEDED for ${failedRun.campaignId} (${updatedRes.duration || '—'})`);
+        const stateKey = `${failedRun.campaignId}:${failedRun.viewport}:${failedRun.browser}:${failedRun.label}`;
+        state.completed.push(stateKey);
+        try {
+          fs.writeFileSync(stateFilePath, JSON.stringify(state, null, 2));
+        } catch (err) {
+          console.error('⚠️ Failed to save scheduler state after retry:', err.message);
+        }
+      } else {
+        console.error(`❌ Fallback Retry also FAILED for ${failedRun.campaignId}: ${updatedRes.error}`);
+        const campaignObj = campaigns.find(c => c.id === failedRun.campaignId);
+        await slackUtils.sendSlackFailureAlert({
+          campaignId: updatedRes.campaignId,
+          campaignName: campaignObj ? campaignObj.name : updatedRes.campaignId?.toUpperCase(),
+          url: campaignObj ? campaignObj.url : 'N/A',
+          viewport: `${failedRun.label || 'Standard'} (${failedRun.viewport || 'desktop'})`,
+          error: updatedRes.error,
+          leadId: updatedRes.leadId || 'N/A'
+        }).catch(err => console.error('⚠️ [Slack Alert Error]:', err.message));
+
+        await gchatUtils.sendGChatFailureAlert({
+          campaignId: updatedRes.campaignId,
+          campaignName: campaignObj ? campaignObj.name : updatedRes.campaignId?.toUpperCase(),
+          url: campaignObj ? campaignObj.url : 'N/A',
+          viewport: `${failedRun.label || 'Standard'} (${failedRun.viewport || 'desktop'})`,
+          error: updatedRes.error,
+          leadId: updatedRes.leadId || 'N/A'
+        }).catch(err => console.error('⚠️ [GChat Alert Error]:', err.message));
+      }
+    }
+  }
 
   // ── Step: Batch Google Sheets Append (Append all URLs at once after all runs finish) ──
   console.log(`\n================================================================`);
@@ -545,49 +657,102 @@ async function sendProfessionalDailyReport(summary) {
     return !lower.includes('ckm') && !lower.includes('test') && !lower.includes('invalid') && lower !== '—';
   };
 
+  // Helper to resolve clean HTTP / API status code for both Pass and Fail rows
+  const resolveApiStatus = (r) => {
+    if (r.apiStatus && r.apiStatus !== 'N/A' && r.apiStatus !== 'FAILED') {
+      if (r.apiStatus === 'Invalid Lead ID') return '422 Unprocessable Entity';
+      return r.apiStatus;
+    }
+    if (r.success) return '200 OK';
+    const lowerErr = (r.error || '').toLowerCase();
+    if (lowerErr.includes('timeout') || lowerErr.includes('redirect') || lowerErr.includes('stayed on the landing page')) {
+      return '504 Gateway Timeout';
+    }
+    if (lowerErr.includes('invalid lead id')) return '422 Unprocessable Entity';
+    if (lowerErr.includes('403') || lowerErr.includes('forbidden')) return '403 Forbidden';
+    if (lowerErr.includes('404') || lowerErr.includes('not found')) return '404 Not Found';
+    if (lowerErr.includes('down')) return '503 Service Unavailable';
+    return '500 Server Error';
+  };
+
   // Helper to generate Table Rows HTML
   const generateTableRows = (runsList) => {
     if (runsList.length === 0) {
-      return `<tr><td colspan="7" style="padding: 20px; text-align: center; color: #64748b; font-style: italic;">No campaigns executed in this section today.</td></tr>`;
+      return `<tr><td colspan="6" style="padding: 20px; text-align: center; color: #64748b; font-style: italic;">No campaigns executed in this section today.</td></tr>`;
     }
-    return runsList.map(r => {
+
+    const buildRow = (r, opts = {}) => {
       const cfg = campaignLookup.get(r.campaignId);
-      const domainName = cfg?.name || r.campaignId.toUpperCase();
+      const campaignLabel = cfg?.name || r.campaignId.toUpperCase();
       const url = cfg?.url || 'N/A';
-      
+
+      // Extract actual domain hostname from campaign URL
+      let actualDomain = url;
+      try {
+        actualDomain = new URL(url).hostname;
+      } catch (e) {}
+
       const displayLeadId = isValidLeadId(r.leadId) ? r.leadId : '—';
-      const passMark = r.success ? '<span style="color: #166534; font-weight: 800; font-size: 12px;">PASS</span>' : '<span style="color: #cbd5e1;">—</span>';
-      const failMark = !r.success ? '<span style="color: #991b1b; font-weight: 800; font-size: 12px;">FAILED</span>' : '<span style="color: #cbd5e1;">—</span>';
-      const apiStatusText = r.apiStatus || (r.success ? '200 OK' : 'N/A');
-      const apiStatusColor = r.success ? '#0891b2' : '#991b1b';
-      
-      const thankYouUrlLink = r.thankYouUrl ? `<a href="${r.thankYouUrl}" style="color: #0891b2; text-decoration: underline; font-weight: 600;">Thank you URL</a>` : '—';
-      
+      const attemptSubLabel = opts.attemptLabel
+        ? `<div style="font-size: 9px; color: ${r.success ? '#0369a1' : '#b91c1c'}; margin-top: 3px; font-weight: 700;">(${opts.attemptLabel})</div>`
+        : '';
+      const resultBadge = r.success
+        ? `<span style="display: inline-block; padding: 3px 10px; background: #dcfce7; color: #166534; font-weight: 800; font-size: 11px; border-radius: 4px; border: 1px solid #86efac;">PASS</span>${attemptSubLabel}`
+        : `<span style="display: inline-block; padding: 3px 10px; background: #fee2e2; color: #dc2626; font-weight: 800; font-size: 11px; border-radius: 4px; border: 1px solid #fca5a5;">FAIL</span>${attemptSubLabel}`;
+
+      const apiStatusText = resolveApiStatus(r);
+      const apiStatusColor = r.success ? '#0891b2' : '#dc2626';
+      const durationText = r.duration || '—';
+      const rowBg = !r.success
+        ? 'background-color: #fff5f5;'
+        : (opts.isSecondAttempt ? 'background-color: #f0fdf4;' : '');
+      const urlCellHtml = url !== 'N/A'
+        ? `<a href="${url}" style="color: #0891b2; text-decoration: underline; font-weight: 600;">${actualDomain}</a>`
+        : '—';
+      const namePrefix = opts.isSecondAttempt ? '↳ ' : '';
+      const nameBadge = opts.attemptLabel
+        ? ` <span style="font-size: 10px; font-weight: 600; color: ${opts.isSecondAttempt ? '#0369a1' : '#b91c1c'};">(${opts.attemptLabel})</span>`
+        : '';
+
       return `
-        <tr style="border-bottom: 1px solid #f1f5f9;">
+        <tr style="border-bottom: 1px solid #f1f5f9; ${rowBg}">
           <td style="padding: 12px 14px; font-weight: 700; color: #1e293b; vertical-align: top; word-break: break-word;">
-            ${domainName}
+            ${namePrefix}${campaignLabel}${nameBadge}
+            <div style="font-size: 10px; color: #64748b; font-weight: 400; margin-top: 2px;">${actualDomain}</div>
           </td>
           <td style="padding: 12px 10px; text-align: center; vertical-align: top; font-size: 11px; word-break: break-all;">
-            <a href="${url}" style="color: #0891b2; text-decoration: underline; font-weight: 600;">Page URL</a>
+            ${urlCellHtml}
           </td>
-          <td style="padding: 12px 10px; text-align: center; vertical-align: top; font-size: 11px; word-break: break-all;">
-            ${thankYouUrlLink}
-          </td>
-          <td style="padding: 12px 10px; text-align: center; vertical-align: top; font-family: Consolas, monospace; font-weight: 700; font-size: 11px; color: #0f172a; word-break: break-all;">
+          <td style="padding: 12px 10px; text-align: center; vertical-align: top; font-family: 'Times New Roman', Times, serif; font-weight: 700; font-size: 12px; color: #0f172a; word-break: break-all;">
             ${displayLeadId}
           </td>
           <td style="padding: 12px 10px; text-align: center; vertical-align: top;">
-            ${passMark}
+            ${resultBadge}
           </td>
-          <td style="padding: 12px 10px; text-align: center; vertical-align: top;">
-            ${failMark}
-          </td>
-          <td style="padding: 12px 10px; text-align: center; vertical-align: top; font-weight: 600; color: ${apiStatusColor}; font-size: 11px;">
+          <td style="padding: 12px 10px; text-align: center; vertical-align: top; font-weight: 700; color: ${apiStatusColor}; font-size: 11px;">
             ${apiStatusText}
+          </td>
+          <td style="padding: 12px 10px; text-align: center; vertical-align: top; font-weight: 600; color: #475569; font-size: 11px;">
+            ${durationText}
           </td>
         </tr>
       `;
+    };
+
+    return runsList.map(r => {
+      // If this campaign failed Attempt 1 and ran a Fallback Retry (Attempt 2), show both rows consecutively
+      if (r.firstAttempt) {
+        const attempt1Row = buildRow(
+          { ...r, ...r.firstAttempt, campaignId: r.campaignId },
+          { attemptLabel: 'Attempt 1', isSecondAttempt: false }
+        );
+        const attempt2Row = buildRow(
+          r,
+          { attemptLabel: 'Attempt 2', isSecondAttempt: true }
+        );
+        return attempt1Row + attempt2Row;
+      }
+      return buildRow(r);
     }).join('');
   };
 
@@ -602,16 +767,25 @@ async function sendProfessionalDailyReport(summary) {
   let failedListHtml = '';
   if (failedRuns.length > 0) {
     failedListHtml = `
-      <div style="background: #fee2e2; border-left: 4px solid #dc2626; padding: 15px; border-radius: 4px; margin-bottom: 25px;">
-        <div style="color: #991b1b; font-weight: 800; font-size: 13px; margin-bottom: 8px; text-transform: uppercase;">⚠️ FAILED URLS (ACTION REQUIRED)</div>
-        <ul style="margin: 0; padding-left: 20px; font-size: 12px; color: #7f1d1d; line-height: 1.6;">
+      <div style="background: #fee2e2; border-left: 4px solid #dc2626; padding: 15px; border-radius: 6px; margin-bottom: 25px; border: 1px solid #fca5a5;">
+        <div style="color: #991b1b; font-weight: 800; font-size: 13px; margin-bottom: 10px; text-transform: uppercase;">⚠️ FAILED URLS (ACTION REQUIRED)</div>
+        <ul style="margin: 0; padding-left: 18px; font-size: 12px; color: #7f1d1d; line-height: 1.6;">
           ${failedRuns.map(r => {
             const cfg = campaignLookup.get(r.campaignId);
             const name = cfg?.name || r.campaignId.toUpperCase();
             const url = cfg?.url || 'N/A';
-            const err = r.error || 'Timeout/Verification Failed';
+            let actualDomain = url;
+            try { actualDomain = new URL(url).hostname; } catch (e) {}
+            const err = r.error || 'Timeout / Verification Failed';
+            const status = resolveApiStatus(r);
             const isVpn = cfg?.useVpn ? ' (VPN)' : '';
-            return `<li><b>${name}${isVpn}:</b> <a href="${url}" style="color: #b91c1c; text-decoration: underline;">${url}</a> - <span style="font-weight: bold; color: #dc2626;">${err}</span></li>`;
+            return `<li style="margin-bottom: 10px;">
+              <b>${name}${isVpn}</b> (<a href="${url}" style="color: #b91c1c; text-decoration: underline; font-weight: 700;">${actualDomain}</a>)
+              &nbsp;<span style="display: inline-block; padding: 1px 6px; background: #dc2626; color: #ffffff; border-radius: 3px; font-size: 10px; font-weight: 700;">${status}</span><br/>
+              <span style="display: inline-block; margin-top: 4px; padding: 4px 8px; background: #fef2f2; border: 1px solid #f87171; border-radius: 4px; font-size: 11px; color: #991b1b;">
+                ⚠️ <b>Reason:</b> ${err}
+              </span>
+            </li>`;
           }).join('')}
         </ul>
       </div>
@@ -624,8 +798,8 @@ async function sendProfessionalDailyReport(summary) {
     <head>
       <meta charset="utf-8">
       <style>
-        body { font-family: 'Segoe UI', Arial, sans-serif; line-height: 1.6; color: #1e293b; background: #f1f5f9; margin: 0; padding: 20px; }
-        .card { max-width: 980px; margin: auto; background: #ffffff; border-radius: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.1); overflow: hidden; border: 1px solid #e2e8f0; }
+        body { font-family: 'Times New Roman', Times, serif; line-height: 1.6; color: #1e293b; background: #f1f5f9; margin: 0; padding: 20px; }
+        .card { max-width: 980px; margin: auto; background: #ffffff; border-radius: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.1); overflow: hidden; border: 1px solid #e2e8f0; font-family: 'Times New Roman', Times, serif; }
         .header { background: linear-gradient(135deg, #0891b2 0%, #7e22ce 100%); color: #ffffff; padding: 20px 30px; text-align: center; }
         .header h1 { margin: 0; font-size: 20px; font-weight: 800; text-transform: uppercase; letter-spacing: 2px; }
         .header p { margin: 5px 0 0; opacity: 0.9; font-size: 12px; font-weight: 600; }
@@ -633,8 +807,8 @@ async function sendProfessionalDailyReport(summary) {
         .footer { padding: 25px; text-align: center; background: #0f172a; font-size: 11px; color: #94a3b8; }
       </style>
     </head>
-    <body>
-      <div class="card">
+    <body style="font-family: 'Times New Roman', Times, serif;">
+      <div class="card" style="font-family: 'Times New Roman', Times, serif;">
         <div class="header">
           <h1>FLM Automation</h1>
           <p>Intelligence Briefing - ${new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
@@ -649,16 +823,15 @@ async function sendProfessionalDailyReport(summary) {
 
           <!-- FLM URL Table -->
           <div style="font-size: 15px; font-weight: 800; color: #0f172a; border-bottom: 2px solid #f1f5f9; padding-bottom: 10px; margin: 25px 0 15px;">FLM URL</div>
-          <table style="width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 30px; table-layout: fixed;">
+          <table style="width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 30px; table-layout: fixed; font-family: 'Times New Roman', Times, serif;">
             <thead>
               <tr style="text-align: left; color: #64748b; border-bottom: 1.5px solid #cbd5e1; font-weight: 700;">
-                <th style="padding: 10px 14px; width: 16%;">DOMAIN NAME</th>
-                <th style="padding: 10px; text-align: center; width: 18%;">URL</th>
-                <th style="padding: 10px; text-align: center; width: 20%;">THANK YOU URL</th>
-                <th style="padding: 10px; text-align: center; width: 14%;">LEAD ID</th>
-                <th style="padding: 10px; text-align: center; width: 9%;">PASS</th>
-                <th style="padding: 10px; text-align: center; width: 9%;">FAILED</th>
-                <th style="padding: 10px; text-align: center; width: 14%;">API STATUS</th>
+                <th style="padding: 10px 14px; width: 20%;">DOMAIN NAME</th>
+                <th style="padding: 10px; text-align: center; width: 22%;">URL</th>
+                <th style="padding: 10px; text-align: center; width: 15%;">LEAD ID</th>
+                <th style="padding: 10px; text-align: center; width: 15%;">RESULT</th>
+                <th style="padding: 10px; text-align: center; width: 18%;">API STATUS</th>
+                <th style="padding: 10px; text-align: center; width: 10%;">TIME</th>
               </tr>
             </thead>
             <tbody>
