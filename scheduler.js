@@ -878,7 +878,7 @@ async function sendProfessionalDailyReport(summary) {
   const reportDateStr = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
   const subject = `FLM Agent Report - ${reportDateStr}`;
   const mailOptions = {
-    from: `"Deepali Londhe" <${user}>`,
+    from: `"FLM Automation" <${user}>`,
     to: toList,
     subject,
     html: htmlBody
