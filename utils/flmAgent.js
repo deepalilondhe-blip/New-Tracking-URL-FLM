@@ -134,31 +134,67 @@ class AIAgent {
         } catch (e) { return {}; }
     }
 
-    readCleanLogFile(filePath) {
-        const buf = fs.readFileSync(filePath);
-        if (!buf || buf.length === 0) return '';
-        let isUtf16Le = (buf.length >= 2 && buf[0] === 0xFF && buf[1] === 0xFE);
-        if (!isUtf16Le) {
-            const sampleLen = Math.min(buf.length, 400);
-            let nullBytes = 0;
-            for (let i = 0; i < sampleLen; i++) {
-                if (buf[i] === 0x00) nullBytes++;
-            }
-            if (nullBytes > sampleLen * 0.2) isUtf16Le = true;
+    readCleanLogFile(filePath, maxBytes = 256 * 1024) {
+        const stat = fs.statSync(filePath);
+        let buf;
+        if (stat.size > maxBytes) {
+            const fd = fs.openSync(filePath, 'r');
+            const start = Math.max(0, stat.size - maxBytes) & ~1;
+            buf = Buffer.alloc(stat.size - start);
+            fs.readSync(fd, buf, 0, buf.length, start);
+            fs.closeSync(fd);
+        } else {
+            buf = fs.readFileSync(filePath);
         }
-        let text = buf.toString(isUtf16Le ? 'utf16le' : 'utf8');
+        if (!buf || buf.length === 0) return '';
+
+        let text = '';
+        if (buf.length >= 2 && buf[0] === 0xFF && buf[1] === 0xFE) {
+            text = buf.slice(2).toString('utf16le');
+        } else if (buf.length >= 2 && buf[0] === 0xFE && buf[1] === 0xFF) {
+            const swapped = Buffer.from(buf.slice(2));
+            if (swapped.length % 2 === 0) swapped.swap16();
+            text = swapped.toString('utf16le');
+        } else {
+            const sampleLen = Math.min(buf.length, 2000);
+            let evenNulls = 0;
+            let oddNulls = 0;
+            for (let i = 0; i < sampleLen; i++) {
+                if (buf[i] === 0x00) {
+                    if (i % 2 === 0) evenNulls++;
+                    else oddNulls++;
+                }
+            }
+            const half = Math.max(1, sampleLen / 2);
+            if (oddNulls > half * 0.25 && evenNulls < half * 0.05) {
+                text = buf.toString('utf16le');
+            } else if (evenNulls > half * 0.25 && oddNulls < half * 0.05) {
+                text = buf.slice(1).toString('utf16le');
+            } else {
+                text = buf.toString('utf8');
+            }
+        }
+
         text = text.replace(/^\uFEFF/, '').replace(/\u0000/g, '').replace(/\r/g, '');
-        // Strip ANSI terminal escape sequences
         text = text.replace(/\x1B\[[0-9;]*[a-zA-Z]/g, '');
-        return text;
+        const mojibakeRegex = /[\u3000-\u9FFF\uAC00-\uD7AF\uE000-\uF8FF\uFFFD]/;
+        return text
+            .split('\n')
+            .filter(line => !mojibakeRegex.test(line))
+            .join('\n');
     }
 
     getLatestLogFile() {
         try {
             const logDir = path.join(this.projectRoot, 'logs', 'scheduler');
+            const cronLog = path.join(logDir, 'scheduler-cron.log');
+            if (fs.existsSync(cronLog)) return cronLog;
+            const dailyPath = path.join(this.projectRoot, 'logs', 'daily-results.json');
+            const cutoffMs = fs.existsSync(dailyPath) ? (fs.statSync(dailyPath).mtimeMs - 24 * 60 * 60 * 1000) : 0;
             const files = fs.readdirSync(logDir)
                 .filter(f => f.endsWith('.log'))
                 .map(f => ({ name: f, full: path.join(logDir, f), mtime: fs.statSync(path.join(logDir, f)).mtimeMs }))
+                .filter(f => f.mtime >= cutoffMs)
                 .sort((a, b) => b.mtime - a.mtime);
             return files.length > 0 ? files[0].full : null;
         } catch (e) { return null; }

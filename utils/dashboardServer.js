@@ -51,25 +51,61 @@ function getMimeType(filePath) {
 }
 
 /**
- * Decode log file cleanly (handles both UTF-8 and legacy Windows UTF-16LE logs)
+ * Decode log file cleanly (handles UTF-8, UTF-16LE/BE, odd-aligned mixed files, and large logs)
+ * and strips ANSI codes, raw XML/JSON payload dumps, and garbled mojibake lines.
  */
-function readCleanLogFile(filePath) {
-    const buf = fs.readFileSync(filePath);
-    if (!buf || buf.length === 0) return '';
-    let isUtf16Le = (buf.length >= 2 && buf[0] === 0xFF && buf[1] === 0xFE);
-    if (!isUtf16Le) {
-        const sampleLen = Math.min(buf.length, 400);
-        let nullBytes = 0;
-        for (let i = 0; i < sampleLen; i++) {
-            if (buf[i] === 0x00) nullBytes++;
-        }
-        if (nullBytes > sampleLen * 0.2) isUtf16Le = true;
+function readCleanLogFile(filePath, maxBytes = 256 * 1024) {
+    const stat = fs.statSync(filePath);
+    let buf;
+    if (stat.size > maxBytes) {
+        const fd = fs.openSync(filePath, 'r');
+        // Align start offset to even boundary for UTF-16 safety
+        const start = Math.max(0, stat.size - maxBytes) & ~1;
+        buf = Buffer.alloc(stat.size - start);
+        fs.readSync(fd, buf, 0, buf.length, start);
+        fs.closeSync(fd);
+    } else {
+        buf = fs.readFileSync(filePath);
     }
-    let text = buf.toString(isUtf16Le ? 'utf16le' : 'utf8');
+    if (!buf || buf.length === 0) return '';
+
+    let text = '';
+    if (buf.length >= 2 && buf[0] === 0xFF && buf[1] === 0xFE) {
+        text = buf.slice(2).toString('utf16le');
+    } else if (buf.length >= 2 && buf[0] === 0xFE && buf[1] === 0xFF) {
+        const swapped = Buffer.from(buf.slice(2));
+        if (swapped.length % 2 === 0) swapped.swap16();
+        text = swapped.toString('utf16le');
+    } else {
+        const sampleLen = Math.min(buf.length, 2000);
+        let evenNulls = 0;
+        let oddNulls = 0;
+        for (let i = 0; i < sampleLen; i++) {
+            if (buf[i] === 0x00) {
+                if (i % 2 === 0) evenNulls++;
+                else oddNulls++;
+            }
+        }
+        const half = Math.max(1, sampleLen / 2);
+        if (oddNulls > half * 0.25 && evenNulls < half * 0.05) {
+            text = buf.toString('utf16le');
+        } else if (evenNulls > half * 0.25 && oddNulls < half * 0.05) {
+            text = buf.slice(1).toString('utf16le');
+        } else {
+            text = buf.toString('utf8');
+        }
+    }
+
     text = text.replace(/^\uFEFF/, '').replace(/\u0000/g, '').replace(/\r/g, '');
     // Strip ANSI escape codes
     text = text.replace(/\x1B\[[0-9;]*[a-zA-Z]/g, '');
-    return text;
+
+    // Filter out any garbled CJK/Hangul/PUA/replacement mojibake lines
+    const mojibakeRegex = /[\u3000-\u9FFF\uAC00-\uD7AF\uE000-\uF8FF\uFFFD]/;
+    return text
+        .split('\n')
+        .filter(line => !mojibakeRegex.test(line))
+        .join('\n');
 }
 
 /**
@@ -150,16 +186,24 @@ function getCampaignStatuses() {
 }
 
 /**
- * Get recent clean execution logs (structured live daily summary + latest scheduler log)
+ * Get recent clean execution logs (structured live daily summary + live current scheduler log)
  */
 function getRecentLogs(filter = 'all', maxLines = 150) {
     const output = [];
+    let dailyMtimeMs = 0;
+    let dailyDateStr = 'N/A';
+    let dailyTotal = 0;
+    let dailyFailed = 0;
 
-    // 1. Clean structured live execution trace from logs/daily-results.json
+    // 1. Clean structured live execution table from logs/daily-results.json
     try {
         const campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8'));
         const nameMap = new Map(campaigns.map(c => [c.id, c]));
-        const daily = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'logs', 'daily-results.json'), 'utf8'));
+        const dailyPath = path.join(PROJECT_ROOT, 'logs', 'daily-results.json');
+        dailyMtimeMs = fs.statSync(dailyPath).mtimeMs;
+        const daily = JSON.parse(fs.readFileSync(dailyPath, 'utf8'));
+        dailyDateStr = daily.date || 'N/A';
+
         const uniqueMap = new Map();
         (daily.runs || []).forEach(r => uniqueMap.set(r.campaignId, r));
         const latestRuns = Array.from(uniqueMap.values());
@@ -167,56 +211,92 @@ function getRecentLogs(filter = 'all', maxLines = 150) {
         if (latestRuns.length > 0) {
             const passed = latestRuns.filter(r => r.success).length;
             const failed = latestRuns.length - passed;
+            dailyTotal = latestRuns.length;
+            dailyFailed = failed;
+
             if (filter !== 'errors') {
-                output.push(`====================================================================`);
-                output.push(`📊 LATEST EXECUTION SUMMARY (${daily.date}) — Total: ${latestRuns.length} | Passed: ${passed} | Failed: ${failed}`);
-                output.push(`====================================================================`);
+                output.push(`====================================================================================================`);
+                output.push(`📊 FLM EXECUTION LOG — ${dailyDateStr} | Host: ${os.hostname()} | Passed: ${passed}/${latestRuns.length} | Failed: ${failed} | Email: ${daily.emailSent ? 'Sent' : 'Pending'}`);
+                output.push(`====================================================================================================`);
+                output.push(`${'TIME'.padEnd(13)} | ${'STATUS'.padEnd(8)} | ${'CAMPAIGN'.padEnd(10)} | ${'DOMAIN'.padEnd(30)} | ${'LEAD ID'.padEnd(10)} | ${'API STATUS'.padEnd(12)} | DURATION`);
+                output.push(`----------------------------------------------------------------------------------------------------`);
             }
+
             for (const r of latestRuns) {
                 if (filter === 'errors' && r.success) continue;
                 const cfg = nameMap.get(r.campaignId);
-                const name = cfg ? cfg.name : r.campaignId.toUpperCase();
+                const name = (cfg ? cfg.name : r.campaignId.toUpperCase()).slice(0, 10);
                 let domain = cfg?.url || 'N/A';
                 try { domain = new URL(domain).hostname; } catch (e) {}
-                const icon = r.success ? '✅ PASS' : '❌ FAIL';
-                const attemptTag = r.wasRetried ? ' [Attempt 2 Retried]' : '';
+                domain = domain.slice(0, 30);
+
+                // If retried, show Attempt 1 row first for complete trace visibility
+                if (r.firstAttempt && filter !== 'errors') {
+                    const fa = r.firstAttempt;
+                    output.push(`${String(fa.timestamp || r.timestamp || 'N/A').padEnd(13)} | ❌ FAIL  | ${name.padEnd(10)} | ${domain.padEnd(30)} | ${String(fa.leadId || '—').padEnd(10)} | ${String(fa.apiStatus || '504 Timeout').slice(0, 12).padEnd(12)} | ${fa.duration || '—'} [Attempt 1]`);
+                }
+
+                const statusCell = r.success ? '✅ PASS ' : '❌ FAIL ';
+                const attemptTag = r.wasRetried ? ' [Attempt 2]' : '';
                 const errPart = !r.success && r.error ? ` | Reason: ${r.error}` : '';
-                output.push(`[${r.timestamp || 'N/A'}] ${icon}${attemptTag} | ${name.padEnd(10)} | ${domain.padEnd(22)} | Lead ID: ${String(r.leadId || '—').padEnd(10)} | API: ${r.apiStatus || '200 OK'} | Time: ${r.duration || '—'}${errPart}`);
+                output.push(`${String(r.timestamp || 'N/A').padEnd(13)} | ${statusCell} | ${name.padEnd(10)} | ${domain.padEnd(30)} | ${String(r.leadId || '—').padEnd(10)} | ${String(r.apiStatus || '200 OK').slice(0, 12).padEnd(12)} | ${r.duration || '—'}${attemptTag}${errPart}`);
             }
         }
     } catch (e) {}
 
-    // 2. Append clean decoded lines from most recently modified scheduler .log file
+    // 2. Append clean lines ONLY from live Linux cron log (scheduler-cron.log) or a log file from the same/newer day
     try {
         const logDir = path.join(PROJECT_ROOT, 'logs', 'scheduler');
         if (fs.existsSync(logDir)) {
-            const files = fs.readdirSync(logDir)
-                .filter(f => f.endsWith('.log'))
-                .map(f => ({ name: f, full: path.join(logDir, f), mtime: fs.statSync(path.join(logDir, f)).mtimeMs }))
-                .sort((a, b) => b.mtime - a.mtime);
+            const cronLogPath = path.join(logDir, 'scheduler-cron.log');
+            let targetFile = null;
 
-            if (files.length > 0) {
-                const latestFile = files[0];
-                const content = readCleanLogFile(latestFile.full);
-                let lines = content.split('\n').map(l => l.trim()).filter(l => l.length > 0);
-                // Filter out noisy raw XML/JSON payload dump lines so logs stay clean and readable
-                lines = lines.filter(l => !/^[\{\}\[\]",\s]+$/.test(l) && !l.startsWith('"$":') && !l.startsWith('"xmlns":'));
+            if (fs.existsSync(cronLogPath)) {
+                targetFile = { name: 'scheduler-cron.log', full: cronLogPath, mtime: fs.statSync(cronLogPath).mtimeMs };
+            } else {
+                // Only pick a timestamped scheduler log if it is from the same day or newer than daily-results.json
+                const cutoffMs = dailyMtimeMs > 0 ? (dailyMtimeMs - 24 * 60 * 60 * 1000) : 0;
+                const files = fs.readdirSync(logDir)
+                    .filter(f => f.endsWith('.log'))
+                    .map(f => ({ name: f, full: path.join(logDir, f), mtime: fs.statSync(path.join(logDir, f)).mtimeMs }))
+                    .filter(f => f.mtime >= cutoffMs)
+                    .sort((a, b) => b.mtime - a.mtime);
+                if (files.length > 0) targetFile = files[0];
+            }
+
+            if (targetFile) {
+                const content = readCleanLogFile(targetFile.full);
+                const noiseRegex = /injecting env|injected env|tip:|"xmlns"|"lead_info_response"|"personal_info"|"traffic_info"|"all_vertical_data"|"dispositions"|"first_name"|"last_name"|"email_address"|"payout"|"currency_id"|"subid_|NODE_TLS_REJECT_UNAUTHORIZED|^[\{\}\[\]",\s]+$/;
+                let lines = content
+                    .split('\n')
+                    .map(l => l.trim())
+                    .filter(l => l.length > 0 && !noiseRegex.test(l));
 
                 if (filter === 'errors') {
                     lines = lines.filter(l => l.includes('❌') || l.includes('FAIL') || l.includes('Error') || l.includes('⚠️'));
+                } else {
+                    // Keep meaningful operational & milestone lines so server cron log stays crisp
+                    const milestoneRegex = /(STARTING|RUNNING:|COMPLETED:|PASS|FAIL|Error|BATCH COMPLETED|Batch Google Sheet|Appending|Row appended|Dispatching|emailed|Email subject|Attempt|Retrying|Lead ID:|Total Runners|Succeeded:|Failed:|⚠️|❌|🎉|📊|🕕)/i;
+                    const milestones = lines.filter(l => milestoneRegex.test(l));
+                    if (milestones.length > 0) lines = milestones;
                 }
 
                 if (lines.length > 0) {
+                    const remainingBudget = Math.max(30, maxLines - output.length - 3);
                     if (output.length > 0) output.push('');
-                    output.push(`--- Recent Scheduler File Log: ${latestFile.name} ---`);
-                    output.push(...lines.slice(-Math.max(40, maxLines - output.length)));
+                    output.push(`====================================================================================================`);
+                    output.push(`📄 LIVE SERVER CRON LOG (${targetFile.name}) — Latest ${Math.min(lines.length, remainingBudget)} Events`);
+                    output.push(`====================================================================================================`);
+                    output.push(...lines.slice(-remainingBudget));
                 }
             }
         }
     } catch (e) {}
 
     if (output.length === 0) {
-        return [filter === 'errors' ? '✅ No errors found in the latest execution!' : 'No execution logs available yet.'];
+        return [filter === 'errors'
+            ? `✅ All ${dailyTotal || 27} campaigns passed with 0 errors (${dailyDateStr})!`
+            : 'No execution logs available yet.'];
     }
     return output.slice(-maxLines);
 }

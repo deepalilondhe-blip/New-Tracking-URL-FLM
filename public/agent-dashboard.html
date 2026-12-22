@@ -523,23 +523,27 @@
 
         .log-terminal {
             flex: 1;
-            background: #000;
+            background: #060a12;
             border-radius: 14px;
             padding: 20px;
             font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
-            font-size: 12px;
-            color: #00ff88;
+            font-size: 12.5px;
+            color: #cbd5e1;
             overflow-y: auto;
-            line-height: 1.8;
-            border: 1px solid rgba(0, 255, 136, 0.1);
+            overflow-x: auto;
+            line-height: 1.75;
+            white-space: pre;
+            border: 1px solid rgba(6, 182, 212, 0.15);
         }
 
-        .log-terminal::-webkit-scrollbar { width: 6px; }
-        .log-terminal::-webkit-scrollbar-thumb { background: rgba(0, 255, 136, 0.2); border-radius: 3px; }
+        .log-terminal::-webkit-scrollbar { width: 6px; height: 6px; }
+        .log-terminal::-webkit-scrollbar-thumb { background: rgba(6, 182, 212, 0.25); border-radius: 3px; }
 
-        .log-line-error { color: #ff6b6b; }
-        .log-line-success { color: #00ff88; }
-        .log-line-warn { color: #ffd93d; }
+        .log-line-header { color: #38bdf8; font-weight: 600; }
+        .log-line-divider { color: #334155; }
+        .log-line-error { color: #f87171; }
+        .log-line-success { color: #34d399; }
+        .log-line-warn { color: #fbbf24; }
 
         /* Image Preview */
         .image-preview-bar {
@@ -807,9 +811,13 @@
 
                 data.logs.forEach(line => {
                     const div = document.createElement('div');
-                    if (line.includes('❌') || line.includes('FAIL') || line.includes('Error')) {
+                    if (line.startsWith('===') || line.startsWith('---')) {
+                        div.className = 'log-line-divider';
+                    } else if (line.startsWith('📊') || line.startsWith('📄') || line.startsWith('TIME ')) {
+                        div.className = 'log-line-header';
+                    } else if (line.includes('❌') || line.includes('FAIL') || line.includes('Error')) {
                         div.className = 'log-line-error';
-                    } else if (line.includes('✅') || line.includes('COMPLETED') || line.includes('success')) {
+                    } else if (line.includes('✅') || line.includes('COMPLETED') || line.includes('success') || line.includes('emailed')) {
                         div.className = 'log-line-success';
                     } else if (line.includes('⚠️') || line.includes('WARN') || line.includes('SKIP')) {
                         div.className = 'log-line-warn';
@@ -818,7 +826,7 @@
                     terminal.appendChild(div);
                 });
 
-                terminal.scrollTop = terminal.scrollHeight;
+                terminal.scrollTop = 0;
             } catch (e) {
                 document.getElementById('log-terminal').innerHTML = '<div class="log-line-error">Failed to load logs.</div>';
             }
