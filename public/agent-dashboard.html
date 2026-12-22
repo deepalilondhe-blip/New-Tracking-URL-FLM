@@ -716,13 +716,17 @@
                 const res = await fetch('/api/stats');
                 const data = await res.json();
                 document.getElementById('stat-campaigns').textContent = data.totalCampaigns;
-                document.getElementById('stat-runs').textContent = data.todayRuns;
+                document.getElementById('stat-runs').textContent = `${data.passed} / ${data.totalCampaigns}`;
                 document.getElementById('stat-rate').textContent = data.successRate + '%';
-                document.getElementById('stat-status').textContent = data.systemStatus;
-
+                document.getElementById('stat-status').textContent = data.failed > 0 ? `${data.failed} FAILED` : 'ONLINE';
                 if (data.failed > 0) {
-                    document.getElementById('stat-status').textContent = 'ALERTS';
-                    document.getElementById('stat-status').style.color = 'var(--amber)';
+                    document.getElementById('stat-status').style.color = 'var(--red)';
+                } else {
+                    document.getElementById('stat-status').style.color = 'var(--green)';
+                }
+                const statusLabel = document.getElementById('stat-status').nextElementSibling;
+                if (statusLabel && data.date) {
+                    statusLabel.textContent = `${data.host || 'Host'} · ${data.date}`;
                 }
             } catch (e) {
                 console.error('Failed to load stats');
@@ -765,16 +769,21 @@
                 campaigns.forEach(c => {
                     const statusClass = c.status === 'PASS' ? 'pass' : c.status === 'FAIL' ? 'fail' : 'pending';
                     const badgeClass = c.status === 'PASS' ? 'badge-pass' : c.status === 'FAIL' ? 'badge-fail' : 'badge-pending';
-                    const statusText = c.status === 'PASS' ? 'SHIELDED' : c.status === 'FAIL' ? 'EXPOSED' : 'PENDING';
+                    const statusText = c.status === 'PASS'
+                        ? (c.wasRetried ? 'PASS (ATTEMPT 2)' : 'PASS')
+                        : c.status === 'FAIL' ? 'FAIL' : 'PENDING';
+                    const apiColor = c.status === 'FAIL' ? 'var(--red)' : 'var(--cyan)';
+                    const errorHtml = c.error ? `<div class="campaign-meta" style="color:var(--red);margin-top:4px;">⚠️ ${c.error}</div>` : '';
 
                     const card = document.createElement('div');
                     card.className = `campaign-card ${statusClass}`;
                     card.innerHTML = `
-                        <div class="campaign-name">${c.name}</div>
-                        <div class="campaign-meta">Sheet: ${c.sheet}</div>
-                        <div class="campaign-meta">Runs: ${c.todayRuns} (✅ ${c.passed} / ❌ ${c.failed})</div>
-                        <div class="campaign-meta">Environments: ${c.completedEnvs}/${c.totalEnvs}</div>
-                        <div class="campaign-meta">Last Run: ${c.lastRunTime}</div>
+                        <div class="campaign-name">${c.name} <span style="font-size:11px;font-weight:500;color:var(--text-dim);">(${c.sheet})</span></div>
+                        <div class="campaign-meta"><a href="${c.url}" target="_blank" style="color:var(--cyan);text-decoration:underline;">${c.domain || c.url}</a></div>
+                        <div class="campaign-meta">Lead ID: <b style="color:var(--text);font-family:monospace;">${c.leadId || '—'}</b></div>
+                        <div class="campaign-meta">API: <b style="color:${apiColor};">${c.apiStatus || 'PENDING'}</b> &nbsp;|&nbsp; Time: <b style="color:var(--text);">${c.duration || '—'}</b></div>
+                        <div class="campaign-meta">Last Run: ${c.date && c.date !== 'N/A' ? c.date + ' · ' : ''}${c.lastRunTime}</div>
+                        ${errorHtml}
                         <span class="campaign-badge ${badgeClass}">${statusText}</span>
                     `;
                     grid.appendChild(card);

@@ -2,6 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const url = require('url');
+const os = require('os');
 const { exec } = require('child_process');
 require('dotenv').config();
 
@@ -99,6 +100,7 @@ function getStats() {
         passed,
         failed,
         date: dailyResults.date,
+        host: os.hostname(),
         emailSent: dailyResults.emailSent,
         completedState: schedulerState.completed.length,
         systemStatus: 'ONLINE'
@@ -110,7 +112,7 @@ function getStats() {
  */
 function getCampaignStatuses() {
     let campaigns = [];
-    let dailyResults = { runs: [] };
+    let dailyResults = { date: 'N/A', runs: [] };
     let schedulerState = { completed: [] };
 
     try { campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8')).filter(c => !c.disabled); } catch (e) {}
@@ -121,18 +123,23 @@ function getCampaignStatuses() {
         const runs = (dailyResults.runs || []).filter(r => r.campaignId === c.id);
         const lastRun = runs.length > 0 ? runs[runs.length - 1] : null;
         const completedEnvs = schedulerState.completed.filter(s => s.startsWith(c.id + ':'));
+        let domain = c.url || 'N/A';
+        try { domain = new URL(c.url).hostname; } catch (e) {}
 
         return {
             id: c.id,
             name: c.name,
             sheet: c.sheet,
             url: c.url,
+            domain,
+            date: dailyResults.date || 'N/A',
             todayRuns: runs.length,
             passed: lastRun && lastRun.success ? 1 : 0,
             failed: lastRun && !lastRun.success ? 1 : 0,
             leadId: lastRun ? (lastRun.leadId || '—') : '—',
-            apiStatus: lastRun ? (lastRun.apiStatus || '200 OK') : 'PENDING',
+            apiStatus: lastRun ? (lastRun.apiStatus || (lastRun.success ? '200 OK' : '500 Server Error')) : 'PENDING',
             duration: lastRun ? (lastRun.duration || '—') : '—',
+            error: lastRun && !lastRun.success ? (lastRun.error || 'Execution Failed') : '',
             wasRetried: lastRun ? !!lastRun.wasRetried : false,
             completedEnvs: lastRun && lastRun.success ? 1 : completedEnvs.length,
             totalEnvs: 1,
@@ -346,10 +353,11 @@ const server = http.createServer((req, res) => {
     });
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
     console.log(`\n🚀 ================================================================`);
-    console.log(`🚀 FLM AGENT COMMAND CENTER v3.0 IS ONLINE`);
-    console.log(`🚀 URL: http://localhost:${PORT}`);
+    console.log(`🚀 FLM AGENT COMMAND CENTER v3.0 IS ONLINE (${os.hostname()})`);
+    console.log(`🚀 Local URL:  http://localhost:${PORT}`);
+    console.log(`🚀 Server URL: http://192.168.10.10:${PORT}`);
     console.log(`🚀 APIs: /api/chat, /api/stats, /api/campaigns, /api/logs, /api/history`);
     console.log(`🚀 ================================================================`);
 });
