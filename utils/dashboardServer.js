@@ -6,7 +6,8 @@ const os = require('os');
 const { exec } = require('child_process');
 require('dotenv').config();
 
-const PORT = 3000;
+const PORT = process.env.DASHBOARD_PORT || 3000;
+const HOST = process.env.DASHBOARD_HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const HISTORY_FILE = path.join(__dirname, '..', 'config', 'chat-history.json');
 const PROJECT_ROOT = path.join(__dirname, '..');
@@ -433,11 +434,10 @@ const server = http.createServer((req, res) => {
     });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, HOST, () => {
     console.log(`\n🚀 ================================================================`);
     console.log(`🚀 FLM AGENT COMMAND CENTER v3.0 IS ONLINE (${os.hostname()})`);
-    console.log(`🚀 Local URL:  http://localhost:${PORT}`);
-    console.log(`🚀 Server URL: http://192.168.10.10:${PORT}`);
+    console.log(`🚀 Private URL: http://${HOST}:${PORT} (Localhost-only — Safe & Private)`);
     console.log(`🚀 APIs: /api/chat, /api/stats, /api/campaigns, /api/logs, /api/history`);
     console.log(`🚀 ================================================================`);
 });
