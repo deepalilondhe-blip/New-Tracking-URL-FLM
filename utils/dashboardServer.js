@@ -50,20 +50,46 @@ function getMimeType(filePath) {
 }
 
 /**
- * Load real-time stats for the dashboard
+ * Decode log file cleanly (handles both UTF-8 and legacy Windows UTF-16LE logs)
+ */
+function readCleanLogFile(filePath) {
+    const buf = fs.readFileSync(filePath);
+    if (!buf || buf.length === 0) return '';
+    let isUtf16Le = (buf.length >= 2 && buf[0] === 0xFF && buf[1] === 0xFE);
+    if (!isUtf16Le) {
+        const sampleLen = Math.min(buf.length, 400);
+        let nullBytes = 0;
+        for (let i = 0; i < sampleLen; i++) {
+            if (buf[i] === 0x00) nullBytes++;
+        }
+        if (nullBytes > sampleLen * 0.2) isUtf16Le = true;
+    }
+    let text = buf.toString(isUtf16Le ? 'utf16le' : 'utf8');
+    text = text.replace(/^\uFEFF/, '').replace(/\u0000/g, '').replace(/\r/g, '');
+    // Strip ANSI escape codes
+    text = text.replace(/\x1B\[[0-9;]*[a-zA-Z]/g, '');
+    return text;
+}
+
+/**
+ * Load real-time stats for the dashboard (deduplicated by campaignId)
  */
 function getStats() {
     let campaigns = [];
     let dailyResults = { date: 'N/A', runs: [], emailSent: false };
     let schedulerState = { completed: [] };
 
-    try { campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8')); } catch (e) {}
+    try { campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8')).filter(c => !c.disabled); } catch (e) {}
     try { dailyResults = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'logs', 'daily-results.json'), 'utf8')); } catch (e) {}
     try { schedulerState = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'scheduler-state.json'), 'utf8')); } catch (e) {}
 
-    const passed = dailyResults.runs.filter(r => r.success).length;
-    const failed = dailyResults.runs.filter(r => !r.success).length;
-    const total = dailyResults.runs.length;
+    const uniqueMap = new Map();
+    (dailyResults.runs || []).forEach(r => uniqueMap.set(r.campaignId, r));
+    const latestRuns = Array.from(uniqueMap.values());
+
+    const passed = latestRuns.filter(r => r.success).length;
+    const failed = latestRuns.filter(r => !r.success).length;
+    const total = latestRuns.length;
     const rate = total > 0 ? ((passed / total) * 100).toFixed(1) : '100.0';
 
     return {
@@ -87,16 +113,14 @@ function getCampaignStatuses() {
     let dailyResults = { runs: [] };
     let schedulerState = { completed: [] };
 
-    try { campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8')); } catch (e) {}
+    try { campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8')).filter(c => !c.disabled); } catch (e) {}
     try { dailyResults = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'logs', 'daily-results.json'), 'utf8')); } catch (e) {}
     try { schedulerState = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'scheduler-state.json'), 'utf8')); } catch (e) {}
 
     return campaigns.map(c => {
-        const runs = dailyResults.runs.filter(r => r.campaignId === c.id);
-        const passed = runs.filter(r => r.success).length;
-        const failed = runs.filter(r => !r.success).length;
-        const completedEnvs = schedulerState.completed.filter(s => s.startsWith(c.id + ':'));
+        const runs = (dailyResults.runs || []).filter(r => r.campaignId === c.id);
         const lastRun = runs.length > 0 ? runs[runs.length - 1] : null;
+        const completedEnvs = schedulerState.completed.filter(s => s.startsWith(c.id + ':'));
 
         return {
             id: c.id,
@@ -104,36 +128,90 @@ function getCampaignStatuses() {
             sheet: c.sheet,
             url: c.url,
             todayRuns: runs.length,
-            passed,
-            failed,
-            completedEnvs: completedEnvs.length,
-            totalEnvs: 10,
+            passed: lastRun && lastRun.success ? 1 : 0,
+            failed: lastRun && !lastRun.success ? 1 : 0,
+            leadId: lastRun ? (lastRun.leadId || '—') : '—',
+            apiStatus: lastRun ? (lastRun.apiStatus || '200 OK') : 'PENDING',
+            duration: lastRun ? (lastRun.duration || '—') : '—',
+            wasRetried: lastRun ? !!lastRun.wasRetried : false,
+            completedEnvs: lastRun && lastRun.success ? 1 : completedEnvs.length,
+            totalEnvs: 1,
             lastRunTime: lastRun ? lastRun.timestamp : 'N/A',
-            status: failed > 0 ? 'FAIL' : (runs.length > 0 ? 'PASS' : 'PENDING')
+            status: !lastRun ? 'PENDING' : (lastRun.success ? 'PASS' : 'FAIL')
         };
     });
 }
 
 /**
- * Get recent logs
+ * Get recent clean execution logs (structured live daily summary + latest scheduler log)
  */
-function getRecentLogs(filter = 'all', maxLines = 100) {
+function getRecentLogs(filter = 'all', maxLines = 150) {
+    const output = [];
+
+    // 1. Clean structured live execution trace from logs/daily-results.json
+    try {
+        const campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8'));
+        const nameMap = new Map(campaigns.map(c => [c.id, c]));
+        const daily = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'logs', 'daily-results.json'), 'utf8'));
+        const uniqueMap = new Map();
+        (daily.runs || []).forEach(r => uniqueMap.set(r.campaignId, r));
+        const latestRuns = Array.from(uniqueMap.values());
+
+        if (latestRuns.length > 0) {
+            const passed = latestRuns.filter(r => r.success).length;
+            const failed = latestRuns.length - passed;
+            if (filter !== 'errors') {
+                output.push(`====================================================================`);
+                output.push(`📊 LATEST EXECUTION SUMMARY (${daily.date}) — Total: ${latestRuns.length} | Passed: ${passed} | Failed: ${failed}`);
+                output.push(`====================================================================`);
+            }
+            for (const r of latestRuns) {
+                if (filter === 'errors' && r.success) continue;
+                const cfg = nameMap.get(r.campaignId);
+                const name = cfg ? cfg.name : r.campaignId.toUpperCase();
+                let domain = cfg?.url || 'N/A';
+                try { domain = new URL(domain).hostname; } catch (e) {}
+                const icon = r.success ? '✅ PASS' : '❌ FAIL';
+                const attemptTag = r.wasRetried ? ' [Attempt 2 Retried]' : '';
+                const errPart = !r.success && r.error ? ` | Reason: ${r.error}` : '';
+                output.push(`[${r.timestamp || 'N/A'}] ${icon}${attemptTag} | ${name.padEnd(10)} | ${domain.padEnd(22)} | Lead ID: ${String(r.leadId || '—').padEnd(10)} | API: ${r.apiStatus || '200 OK'} | Time: ${r.duration || '—'}${errPart}`);
+            }
+        }
+    } catch (e) {}
+
+    // 2. Append clean decoded lines from most recently modified scheduler .log file
     try {
         const logDir = path.join(PROJECT_ROOT, 'logs', 'scheduler');
-        const files = fs.readdirSync(logDir).filter(f => f.endsWith('.log')).sort().reverse();
-        if (files.length === 0) return [];
+        if (fs.existsSync(logDir)) {
+            const files = fs.readdirSync(logDir)
+                .filter(f => f.endsWith('.log'))
+                .map(f => ({ name: f, full: path.join(logDir, f), mtime: fs.statSync(path.join(logDir, f)).mtimeMs }))
+                .sort((a, b) => b.mtime - a.mtime);
 
-        const content = fs.readFileSync(path.join(logDir, files[0]), 'utf8');
-        let lines = content.split('\n').filter(l => l.trim());
+            if (files.length > 0) {
+                const latestFile = files[0];
+                const content = readCleanLogFile(latestFile.full);
+                let lines = content.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+                // Filter out noisy raw XML/JSON payload dump lines so logs stay clean and readable
+                lines = lines.filter(l => !/^[\{\}\[\]",\s]+$/.test(l) && !l.startsWith('"$":') && !l.startsWith('"xmlns":'));
 
-        if (filter === 'errors') {
-            lines = lines.filter(l => l.includes('❌') || l.includes('FAIL') || l.includes('Error') || l.includes('⚠️'));
+                if (filter === 'errors') {
+                    lines = lines.filter(l => l.includes('❌') || l.includes('FAIL') || l.includes('Error') || l.includes('⚠️'));
+                }
+
+                if (lines.length > 0) {
+                    if (output.length > 0) output.push('');
+                    output.push(`--- Recent Scheduler File Log: ${latestFile.name} ---`);
+                    output.push(...lines.slice(-Math.max(40, maxLines - output.length)));
+                }
+            }
         }
+    } catch (e) {}
 
-        return lines.slice(-maxLines);
-    } catch (e) {
-        return ['No logs available.'];
+    if (output.length === 0) {
+        return [filter === 'errors' ? '✅ No errors found in the latest execution!' : 'No execution logs available yet.'];
     }
+    return output.slice(-maxLines);
 }
 
 // ================================================================
@@ -198,14 +276,14 @@ const server = http.createServer((req, res) => {
                 console.log(`🤖 [Agent] Processing: "${prompt}" ${hasImage ? '[WITH IMAGE]' : ''}`);
 
                 const flmAgent = require('./flmAgent');
-                let response = await flmAgent.processPrompt(prompt, hasImage);
+                let response = await flmAgent.processPrompt(prompt, data.image || null);
 
                 // Save agent response
                 saveHistory({ role: 'agent', message: response, timestamp: new Date().toLocaleTimeString() });
 
-                // Execute "run" commands in background
-                const msg = prompt.toLowerCase();
-                if (msg.includes('run')) {
+                // Execute explicit "run ..." commands in background (avoid accidental triggers on questions like "how does it run?")
+                const msg = prompt.toLowerCase().trim();
+                if (msg.startsWith('run ')) {
                     let campaigns = [];
                     try { campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8')); } catch (e) {}
 
