@@ -100,16 +100,16 @@ class MobileFormPage {
         const wrapper = document.createElement('div');
         wrapper.id = 'iphone-bezel-wrapper';
         wrapper.innerHTML = `
-          <!-- Realistic Space Black Titanium Device Bezel -->
+          <!-- Realistic Burgundy Titanium Device Bezel -->
           <div style="
             position: fixed;
             inset: 0;
-            border: 12px solid #18191b;
+            border: 12px solid #6b1028;
             border-radius: 42px;
             box-sizing: border-box;
             pointer-events: none;
             z-index: 99999999;
-            box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.12), inset 0 0 10px rgba(0,0,0,0.45);
+            box-shadow: inset 0 0 0 1.5px rgba(255,210,222,0.22), inset 0 0 12px rgba(45,4,16,0.55);
           "></div>
 
           <!-- Top Status Bar Background (prevents scrolled content clashing with Dynamic Island) -->
@@ -218,7 +218,7 @@ class MobileFormPage {
         style.id = 'iphone-style-applied';
         style.innerHTML = `
           html {
-            background-color: #18191b !important;
+            background-color: #6b1028 !important;
             overflow-x: hidden !important;
           }
           body {
@@ -256,12 +256,12 @@ class MobileFormPage {
           <div style="
             position: fixed;
             inset: 0;
-            border: 10px solid #141517;
+            border: 10px solid #6b1028;
             border-radius: 30px;
             box-sizing: border-box;
             pointer-events: none;
             z-index: 99999999;
-            box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12);
+            box-shadow: inset 0 0 0 1px rgba(255,210,222,0.22), inset 0 0 10px rgba(45,4,16,0.5);
           "></div>
 
           <!-- Punch-Hole Front Camera -->
@@ -329,7 +329,7 @@ class MobileFormPage {
         style.id = 'android-style-applied';
         style.innerHTML = `
           html {
-            background-color: #141517 !important;
+            background-color: #6b1028 !important;
             overflow-x: hidden !important;
           }
           body {
@@ -368,12 +368,12 @@ class MobileFormPage {
           <div style="
             position: fixed;
             inset: 0;
-            border: 14px solid #1c1d1f;
+            border: 14px solid #6b1028;
             border-radius: 28px;
             box-sizing: border-box;
             pointer-events: none;
             z-index: 99999999;
-            box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12), inset 0 0 12px rgba(0,0,0,0.45);
+            box-shadow: inset 0 0 0 1.5px rgba(255,210,222,0.22), inset 0 0 12px rgba(45,4,16,0.55);
           "></div>
 
           <!-- iPad Status Bar -->
@@ -426,7 +426,7 @@ class MobileFormPage {
         style.id = 'ipad-style-applied';
         style.innerHTML = `
           html {
-            background-color: #1c1d1f !important;
+            background-color: #6b1028 !important;
             overflow-x: hidden !important;
           }
           body {
