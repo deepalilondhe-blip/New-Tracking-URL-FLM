@@ -33,7 +33,7 @@ function parseRunDeviceProfile(promptText) {
     if (isIPadOrTablet) {
         viewport = 'tablet';
         label = 'iPad Pro 11';
-        deviceDesc = 'iPad Pro 11 Tablet (834×1194, iPadOS Touch)';
+        deviceDesc = 'iPad Pro 11 Tablet (1024×720 Landscape, iPadOS Touch)';
     } else if (isAndroid) {
         viewport = 'mobile';
         label = 'Android - Pixel 7';

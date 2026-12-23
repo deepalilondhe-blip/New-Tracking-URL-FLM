@@ -257,8 +257,8 @@ async function processLead(brandConfig, page) {
     };
 
     const viewport = page.viewportSize();
-    const isMobile = viewport && viewport.width < 500;
-    const isTablet = viewport && viewport.width >= 500 && viewport.width < 1024;
+    const isMobile = viewport && viewport.width < 600;
+    const isTablet = viewport && viewport.width >= 600 && viewport.width <= 1080;
     const isDevice = isMobile || isTablet;
 
     // ==================================================

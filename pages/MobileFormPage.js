@@ -350,10 +350,10 @@ class MobileFormPage {
   }
 
   /**
-   * Inject realistic Space Gray iPad Pro 11 mockup frame.
+   * Inject realistic Burgundy Titanium iPad Pro 11 mockup frame (Landscape & Portrait safe).
    */
   async injectIPadFrame() {
-    console.log('💻 [Tablet] Injecting realistic Space Gray iPad Pro 11 device frame...');
+    console.log('💻 [Tablet] Injecting realistic Burgundy Titanium iPad Pro 11 device frame...');
     try {
       await this.page.evaluate(() => {
         if (document.getElementById('ipad-bezel-wrapper')) return;
@@ -365,59 +365,104 @@ class MobileFormPage {
         const wrapper = document.createElement('div');
         wrapper.id = 'ipad-bezel-wrapper';
         wrapper.innerHTML = `
+          <!-- Burgundy Titanium iPad Pro Bezel -->
           <div style="
             position: fixed;
             inset: 0;
-            border: 14px solid #6b1028;
-            border-radius: 28px;
+            border: 16px solid #6b1028;
+            border-radius: 30px;
             box-sizing: border-box;
             pointer-events: none;
             z-index: 99999999;
-            box-shadow: inset 0 0 0 1.5px rgba(255,210,222,0.22), inset 0 0 12px rgba(45,4,16,0.55);
+            box-shadow: inset 0 0 0 1.5px rgba(255,210,222,0.22), inset 0 0 14px rgba(45,4,16,0.55);
           "></div>
 
-          <!-- iPad Status Bar -->
+          <!-- Top Bezel Landscape FaceTime Camera Dot -->
           <div style="
             position: fixed;
-            top: 18px;
+            top: 4px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 8px;
+            height: 8px;
+            background-color: #111827;
+            border-radius: 50%;
+            box-shadow: inset 0 0 2px #3b82f6, 0 0 0 1px rgba(255,255,255,0.18);
+            pointer-events: none;
+            z-index: 100000002;
+          "></div>
+
+          <!-- Top Status Bar Mask (prevents page content clashing with iPad status bar) -->
+          <div style="
+            position: fixed;
+            top: 16px;
+            left: 16px;
+            right: 16px;
+            height: 36px;
+            background: linear-gradient(to bottom, rgba(255,255,255,0.98) 72%, rgba(255,255,255,0));
+            border-radius: 16px 16px 0 0;
+            pointer-events: none;
+            z-index: 99999998;
+          "></div>
+
+          <!-- iPadOS Status Bar -->
+          <div style="
+            position: fixed;
+            top: 22px;
             left: 0;
             width: 100%;
-            padding: 0 32px;
+            padding: 0 36px;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
-            font-size: 11.5px;
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif;
+            font-size: 12px;
             font-weight: 600;
             color: #111827;
             z-index: 100000001;
             pointer-events: none;
             box-sizing: border-box;
           ">
-            <div>${liveDate} &nbsp;&bull;&nbsp; ${liveTime}</div>
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <span>Wi-Fi</span>
+            <div>${liveTime} &nbsp;&nbsp; ${liveDate}</div>
+            <div style="display: flex; align-items: center; gap: 7px;">
+              <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor">
+                <path d="M7.5 11C6.7 11 6 10.3 6 9.5C6 8.7 6.7 8 7.5 8C8.3 8 9 8.7 9 9.5C9 10.3 8.3 11 7.5 11ZM7.5 1C10.5 1 13.2 2.3 15 4.5L13.5 6C12 4.2 9.8 3.2 7.5 3.2C5.2 3.2 3 4.2 1.5 6L0 4.5C1.8 2.3 4.5 1 7.5 1Z"/>
+              </svg>
               <span>100%</span>
+              <div style="
+                width: 24px;
+                height: 11px;
+                border: 1px solid currentColor;
+                border-radius: 3px;
+                padding: 1px;
+                box-sizing: border-box;
+                display: flex;
+                align-items: center;
+                position: relative;
+              ">
+                <div style="height: 100%; width: 100%; background-color: currentColor; border-radius: 1px;"></div>
+                <div style="position: absolute; right: -3px; top: 3px; width: 2px; height: 3px; background-color: currentColor; border-radius: 0 1px 1px 0;"></div>
+              </div>
             </div>
           </div>
 
-          <!-- Bottom iPad Home Bar -->
+          <!-- Bottom iPad Home Indicator Bar -->
           <div style="
             position: fixed;
-            bottom: 14px;
-            left: 14px;
-            right: 14px;
-            height: 22px;
-            background: linear-gradient(to top, rgba(255,255,255,0.96) 65%, rgba(255,255,255,0));
+            bottom: 16px;
+            left: 16px;
+            right: 16px;
+            height: 24px;
+            background: linear-gradient(to top, rgba(255,255,255,0.97) 68%, rgba(255,255,255,0));
             border-radius: 0 0 16px 16px;
             display: flex;
             align-items: flex-end;
             justify-content: center;
-            padding-bottom: 5px;
+            padding-bottom: 6px;
             pointer-events: none;
             z-index: 100000001;
           ">
-            <div style="width: 180px; height: 5px; background-color: #111827; border-radius: 10px;"></div>
+            <div style="width: 220px; height: 5px; background-color: #111827; border-radius: 10px;"></div>
           </div>
         `;
         document.body.appendChild(wrapper);
@@ -430,7 +475,7 @@ class MobileFormPage {
             overflow-x: hidden !important;
           }
           body {
-            padding: 46px 22px 34px 22px !important;
+            padding: 54px 28px 38px 28px !important;
             margin: 0 !important;
             width: 100% !important;
             min-height: 100vh !important;

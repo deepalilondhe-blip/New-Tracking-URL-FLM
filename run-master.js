@@ -281,11 +281,14 @@ if (viewportArg === 'api') {
     
     if (viewportArg === 'tablet') {
       const iPad = devices['iPad Pro 11'];
-      const tabletHeight = isHeadless ? 1194 : 820;
+      // Headed mode uses authentic iPad Pro 11 Landscape (1024x720) so the full Burgundy tablet bezel
+      // and responsive tablet layout render cleanly without looking square or clipping at the bottom.
+      const tabletWidth = isHeadless ? 834 : 1024;
+      const tabletHeight = isHeadless ? 1194 : 720;
       contextOptions = {
         ...contextOptions,
         ...iPad,
-        viewport: { width: 834, height: tabletHeight },
+        viewport: { width: tabletWidth, height: tabletHeight },
         deviceScaleFactor: isHeadless ? 2 : 1,
         acceptDownloads: true,
         bypassCSP: true,
@@ -400,9 +403,9 @@ if (viewportArg === 'api') {
             const winH = (contextOptions.viewport?.height || 820) + 88;
             launchArgs = [`--window-size=${winW},${winH}`, '--window-position=710,55'];
           } else if (viewportArg === 'tablet') {
-            const winW = contextOptions.viewport?.width || 834;
-            const winH = (contextOptions.viewport?.height || 820) + 88;
-            launchArgs = [`--window-size=${winW},${winH}`, '--window-position=540,55'];
+            const winW = contextOptions.viewport?.width || 1024;
+            const winH = (contextOptions.viewport?.height || 720) + 88;
+            launchArgs = [`--window-size=${winW},${winH}`, '--window-position=448,110'];
           } else {
             const winW = contextOptions.viewport?.width || 1280;
             const winH = Math.min((contextOptions.viewport?.height || 800) + 88, 960);
