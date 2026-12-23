@@ -85,104 +85,97 @@ class MobileFormPage {
   }
 
   /**
-   * Inject high-fidelity glossy brushed Natural Titanium iPhone 17 Pro mockup frame.
-   * Renders realistic bezel, rounded corners, Dynamic Island, status bar, and home indicator.
+   * Inject realistic Space Black Titanium iPhone 17 Pro mockup frame.
+   * Renders sleek bezel, rounded corners, Dynamic Island, live status bar, and bottom home indicator.
    */
   async injectIPhoneFrame() {
-    console.log('📱 [Mobile] Injecting high-fidelity glossy Natural Titanium iPhone 17 Pro mockup frame...');
+    console.log('📱 [Mobile] Injecting realistic Space Black Titanium iPhone 17 Pro device frame...');
     try {
       await this.page.evaluate(() => {
         if (document.getElementById('iphone-bezel-wrapper')) return;
 
-        // Bezel and Status Overlays Container
+        const now = new Date();
+        const liveTime = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: false });
+
         const wrapper = document.createElement('div');
         wrapper.id = 'iphone-bezel-wrapper';
         wrapper.innerHTML = `
-          <!-- Premium Pink Titanium Device Frame Bezel Overlay -->
+          <!-- Realistic Space Black Titanium Device Bezel -->
           <div style="
             position: fixed;
-            top: 0;
-            left: 0;
-            width: 100vw;
-            height: 100vh;
-            border: 14px solid #ff69b4; /* Pink Titanium Brushed Finish */
-            border-radius: 46px;
+            inset: 0;
+            border: 12px solid #18191b;
+            border-radius: 42px;
             box-sizing: border-box;
             pointer-events: none;
             z-index: 99999999;
-            box-shadow: inset 0 0 12px rgba(0,0,0,0.85), 0 0 25px rgba(255,105,180,0.5);
+            box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.12), inset 0 0 10px rgba(0,0,0,0.45);
           "></div>
-          
-          <!-- Screen Glass Border Reflection -->
+
+          <!-- Top Status Bar Background (prevents scrolled content clashing with Dynamic Island) -->
           <div style="
             position: fixed;
-            top: 0;
-            left: 0;
-            width: 100vw;
-            height: 100vh;
-            border: 1px solid rgba(255,255,255,0.15);
-            border-radius: 44px;
-            box-sizing: border-box;
+            top: 12px;
+            left: 12px;
+            right: 12px;
+            height: 40px;
+            background: linear-gradient(to bottom, rgba(255,255,255,0.97) 75%, rgba(255,255,255,0));
+            border-radius: 30px 30px 0 0;
             pointer-events: none;
-            z-index: 100000000;
+            z-index: 99999998;
           "></div>
 
           <!-- Dynamic Island -->
           <div style="
             position: fixed;
-            top: 14px;
+            top: 18px;
             left: 50%;
             transform: translateX(-50%);
-            width: 115px;
-            height: 30px;
+            width: 112px;
+            height: 28px;
             background-color: #000000;
             border-radius: 20px;
             z-index: 100000001;
             pointer-events: none;
-            box-shadow: 0 1px 4px rgba(0,0,0,0.4), inset 0 0 3px rgba(255,255,255,0.15);
+            box-shadow: 0 1px 4px rgba(0,0,0,0.35), inset 0 0 2px rgba(255,255,255,0.12);
             display: flex;
             align-items: center;
-            justify-content: space-around;
-            padding: 0 10px;
+            justify-content: space-between;
+            padding: 0 12px;
             box-sizing: border-box;
           ">
-            <div style="width: 5px; height: 5px; background-color: #1a1e29; border-radius: 50%; box-shadow: inset 0 0 2px #000;"></div>
-            <div style="width: 12px; height: 12px; background-color: #000; border-radius: 50%;"></div>
-            <div style="width: 6px; height: 6px; background-color: #0d121c; border-radius: 50%;"></div>
+            <div style="width: 6px; height: 6px; background-color: #161b26; border-radius: 50%;"></div>
+            <div style="width: 9px; height: 9px; background-color: #0c1220; border-radius: 50%; box-shadow: inset 0 0 2px #1d4ed8;"></div>
           </div>
 
           <!-- iOS Status Bar -->
           <div style="
             position: fixed;
-            top: 15px;
+            top: 23px;
             left: 0;
-            width: 100vw;
-            padding: 0 36px;
+            width: 100%;
+            padding: 0 32px;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Icons', 'Helvetica Neue', Helvetica, Arial, sans-serif;
-            font-size: 11px;
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif;
+            font-size: 12px;
             font-weight: 600;
-            color: #1a1a1a;
+            color: #111827;
             z-index: 100000001;
             pointer-events: none;
             box-sizing: border-box;
           ">
-            <!-- Left Side: Time -->
-            <div>9:41</div>
-            
-            <!-- Right Side: Signal, WiFi, Battery -->
+            <div>${liveTime}</div>
             <div style="display: flex; align-items: center; gap: 5px;">
-              <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor">
+              <svg width="16" height="10" viewBox="0 0 17 11" fill="currentColor">
                 <rect x="0" y="8" width="2" height="3" rx="0.5"/>
                 <rect x="3" y="6" width="2" height="5" rx="0.5"/>
                 <rect x="6" y="4" width="2" height="7" rx="0.5"/>
                 <rect x="9" y="2" width="2" height="9" rx="0.5"/>
-                <rect x="12" y="0" width="2" height="11" rx="0.5" opacity="0.3"/>
+                <rect x="12" y="0" width="2" height="11" rx="0.5"/>
               </svg>
               <span>5G</span>
-              <!-- Battery Icon -->
               <div style="
                 width: 22px;
                 height: 11px;
@@ -194,16 +187,8 @@ class MobileFormPage {
                 align-items: center;
                 position: relative;
               ">
-                <div style="height: 100%; width: 90%; background-color: currentColor; border-radius: 1px;"></div>
-                <div style="
-                  position: absolute;
-                  right: -3px;
-                  top: 3px;
-                  width: 2px;
-                  height: 3px;
-                  background-color: currentColor;
-                  border-radius: 0 1px 1px 0;
-                "></div>
+                <div style="height: 100%; width: 92%; background-color: currentColor; border-radius: 1px;"></div>
+                <div style="position: absolute; right: -3px; top: 3px; width: 2px; height: 3px; background-color: currentColor; border-radius: 0 1px 1px 0;"></div>
               </div>
             </div>
           </div>
@@ -211,133 +196,207 @@ class MobileFormPage {
           <!-- Bottom Home Indicator Bar -->
           <div style="
             position: fixed;
-            bottom: 9px;
-            left: 50%;
-            transform: translateX(-50%);
-            width: 140px;
-            height: 5px;
-            background-color: #1a1a1a;
-            border-radius: 10px;
-            z-index: 100000001;
+            bottom: 12px;
+            left: 12px;
+            right: 12px;
+            height: 22px;
+            background: linear-gradient(to top, rgba(255,255,255,0.96) 65%, rgba(255,255,255,0));
+            border-radius: 0 0 30px 30px;
+            display: flex;
+            align-items: flex-end;
+            justify-content: center;
+            padding-bottom: 6px;
             pointer-events: none;
-            box-shadow: 0 1px 1px rgba(255,255,255,0.2);
-          "></div>
+            z-index: 100000001;
+          ">
+            <div style="width: 134px; height: 5px; background-color: #111827; border-radius: 10px;"></div>
+          </div>
         `;
         document.body.appendChild(wrapper);
 
-        // Inject page style rules to shift layout content safely out of the Dynamic Island and Bezel masks
         const style = document.createElement('style');
         style.id = 'iphone-style-applied';
         style.innerHTML = `
+          html {
+            background-color: #18191b !important;
+            overflow-x: hidden !important;
+          }
           body {
-            padding-top: 52px !important;
-            padding-bottom: 24px !important;
-            max-width: 480px !important;
-            margin: 0 auto !important;
+            padding: 54px 16px 34px 16px !important;
+            margin: 0 !important;
+            width: 100% !important;
             min-height: 100vh !important;
             background-color: #ffffff !important;
             box-sizing: border-box !important;
+            overflow-x: hidden !important;
           }
         `;
         document.head.appendChild(style);
       });
     } catch (e) {
-      console.warn('⚠️ [Mobile] Failed to apply glossy iPhone 17 Pro mockup frame overlay:', e.message);
+      console.warn('⚠️ [Mobile] Failed to apply iPhone 17 Pro device frame overlay:', e.message);
     }
   }
 
   /**
-   * Inject high-fidelity glossy Space Gray iPad Pro mockup frame.
-   * Renders realistic bezel, rounded display border, status bar, and home indicator.
+   * Inject realistic Android Pixel 7 device frame with slim bezel and punch-hole selfie camera.
+   */
+  async injectAndroidFrame() {
+    console.log('🤖 [Mobile] Injecting realistic Android Pixel 7 device frame...');
+    try {
+      await this.page.evaluate(() => {
+        if (document.getElementById('android-bezel-wrapper')) return;
+
+        const now = new Date();
+        const liveTime = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: false });
+
+        const wrapper = document.createElement('div');
+        wrapper.id = 'android-bezel-wrapper';
+        wrapper.innerHTML = `
+          <div style="
+            position: fixed;
+            inset: 0;
+            border: 10px solid #141517;
+            border-radius: 30px;
+            box-sizing: border-box;
+            pointer-events: none;
+            z-index: 99999999;
+            box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12);
+          "></div>
+
+          <!-- Punch-Hole Front Camera -->
+          <div style="
+            position: fixed;
+            top: 17px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 14px;
+            height: 14px;
+            background-color: #000000;
+            border-radius: 50%;
+            z-index: 100000001;
+            pointer-events: none;
+            box-shadow: inset 0 0 3px #1e3a8a;
+          "></div>
+
+          <!-- Android Status Bar -->
+          <div style="
+            position: fixed;
+            top: 16px;
+            left: 0;
+            width: 100%;
+            padding: 0 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-family: Roboto, 'Segoe UI', Arial, sans-serif;
+            font-size: 11.5px;
+            font-weight: 600;
+            color: #111827;
+            z-index: 100000001;
+            pointer-events: none;
+            box-sizing: border-box;
+          ">
+            <div>${liveTime}</div>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <span>5G</span>
+              <span>96%</span>
+            </div>
+          </div>
+
+          <!-- Android Gesture Pill -->
+          <div style="
+            position: fixed;
+            bottom: 10px;
+            left: 10px;
+            right: 10px;
+            height: 20px;
+            background: linear-gradient(to top, rgba(255,255,255,0.96) 65%, rgba(255,255,255,0));
+            border-radius: 0 0 20px 20px;
+            display: flex;
+            align-items: flex-end;
+            justify-content: center;
+            padding-bottom: 5px;
+            pointer-events: none;
+            z-index: 100000001;
+          ">
+            <div style="width: 108px; height: 4px; background-color: #374151; border-radius: 10px;"></div>
+          </div>
+        `;
+        document.body.appendChild(wrapper);
+
+        const style = document.createElement('style');
+        style.id = 'android-style-applied';
+        style.innerHTML = `
+          html {
+            background-color: #141517 !important;
+            overflow-x: hidden !important;
+          }
+          body {
+            padding: 44px 14px 30px 14px !important;
+            margin: 0 !important;
+            width: 100% !important;
+            min-height: 100vh !important;
+            background-color: #ffffff !important;
+            box-sizing: border-box !important;
+            overflow-x: hidden !important;
+          }
+        `;
+        document.head.appendChild(style);
+      });
+    } catch (e) {
+      console.warn('⚠️ [Mobile] Failed to apply Android Pixel 7 frame overlay:', e.message);
+    }
+  }
+
+  /**
+   * Inject realistic Space Gray iPad Pro 11 mockup frame.
    */
   async injectIPadFrame() {
-    console.log('💻 [Tablet] Injecting high-fidelity glossy iPad Pro mockup frame...');
+    console.log('💻 [Tablet] Injecting realistic Space Gray iPad Pro 11 device frame...');
     try {
       await this.page.evaluate(() => {
         if (document.getElementById('ipad-bezel-wrapper')) return;
 
-        // Bezel and Status Overlays Container
+        const now = new Date();
+        const liveDate = now.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+        const liveTime = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
         const wrapper = document.createElement('div');
         wrapper.id = 'ipad-bezel-wrapper';
         wrapper.innerHTML = `
-          <!-- Premium iPad Space Gray Bezel Overlay -->
           <div style="
             position: fixed;
-            top: 0;
-            left: 0;
-            width: 100vw;
-            height: 100vh;
-            border: 18px solid #1c1d1e; /* Space Gray iPad Aluminum Frame */
-            border-radius: 32px;
+            inset: 0;
+            border: 14px solid #1c1d1f;
+            border-radius: 28px;
             box-sizing: border-box;
             pointer-events: none;
             z-index: 99999999;
-            box-shadow: inset 0 0 15px rgba(0,0,0,0.95), 0 0 30px rgba(0,0,0,0.4);
-          "></div>
-          
-          <!-- Inner Screen Bezel Border -->
-          <div style="
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100vw;
-            height: 100vh;
-            border: 1px solid rgba(255,255,255,0.1);
-            border-radius: 31px;
-            box-sizing: border-box;
-            pointer-events: none;
-            z-index: 100000000;
+            box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12), inset 0 0 12px rgba(0,0,0,0.45);
           "></div>
 
           <!-- iPad Status Bar -->
           <div style="
             position: fixed;
-            top: 20px;
+            top: 18px;
             left: 0;
-            width: 100vw;
-            padding: 0 40px;
+            width: 100%;
+            padding: 0 32px;
             display: flex;
             justify-content: space-between;
             align-items: center;
             font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
-            font-size: 11px;
+            font-size: 11.5px;
             font-weight: 600;
-            color: #1a1a1a;
+            color: #111827;
             z-index: 100000001;
             pointer-events: none;
             box-sizing: border-box;
           ">
-            <!-- Left Side: Date and Time -->
-            <div>Tue, May 12 &nbsp;&bull;&nbsp; 9:41 AM</div>
-            
-            <!-- Right Side: Wifi and Battery -->
+            <div>${liveDate} &nbsp;&bull;&nbsp; ${liveTime}</div>
             <div style="display: flex; align-items: center; gap: 8px;">
-              <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor">
-                <path d="M7.5 11C6.7 11 6 10.3 6 9.5C6 8.7 6.7 8 7.5 8C8.3 8 9 8.7 9 9.5C9 10.3 8.3 11 7.5 11ZM7.5 1C10.5 1 13.2 2.3 15 4.5L13.5 6C12 4.2 9.8 3.2 7.5 3.2C5.2 3.2 3 4.2 1.5 6L0 4.5C1.8 2.3 4.5 1 7.5 1Z"/>
-              </svg>
-              <!-- Battery Icon -->
-              <div style="
-                width: 22px;
-                height: 11px;
-                border: 1px solid currentColor;
-                border-radius: 3px;
-                padding: 1px;
-                box-sizing: border-box;
-                display: flex;
-                align-items: center;
-                position: relative;
-              ">
-                <div style="height: 100%; width: 100%; background-color: currentColor; border-radius: 1px;"></div>
-                <div style="
-                  position: absolute;
-                  right: -3px;
-                  top: 3px;
-                  width: 2px;
-                  height: 3px;
-                  background-color: currentColor;
-                  border-radius: 0 1px 1px 0;
-                "></div>
-              </div>
+              <span>Wi-Fi</span>
               <span>100%</span>
             </div>
           </div>
@@ -345,49 +404,61 @@ class MobileFormPage {
           <!-- Bottom iPad Home Bar -->
           <div style="
             position: fixed;
-            bottom: 10px;
-            left: 50%;
-            transform: translateX(-50%);
-            width: 180px;
-            height: 5px;
-            background-color: #1a1a1a;
-            border-radius: 10px;
-            z-index: 100000001;
+            bottom: 14px;
+            left: 14px;
+            right: 14px;
+            height: 22px;
+            background: linear-gradient(to top, rgba(255,255,255,0.96) 65%, rgba(255,255,255,0));
+            border-radius: 0 0 16px 16px;
+            display: flex;
+            align-items: flex-end;
+            justify-content: center;
+            padding-bottom: 5px;
             pointer-events: none;
-          "></div>
+            z-index: 100000001;
+          ">
+            <div style="width: 180px; height: 5px; background-color: #111827; border-radius: 10px;"></div>
+          </div>
         `;
         document.body.appendChild(wrapper);
 
-        // Inject page style rules for tablet margins
         const style = document.createElement('style');
         style.id = 'ipad-style-applied';
         style.innerHTML = `
+          html {
+            background-color: #1c1d1f !important;
+            overflow-x: hidden !important;
+          }
           body {
-            padding-top: 52px !important;
-            padding-bottom: 28px !important;
-            max-width: 960px !important;
-            margin: 0 auto !important;
+            padding: 46px 22px 34px 22px !important;
+            margin: 0 !important;
+            width: 100% !important;
             min-height: 100vh !important;
             background-color: #ffffff !important;
             box-sizing: border-box !important;
+            overflow-x: hidden !important;
           }
         `;
         document.head.appendChild(style);
       });
     } catch (e) {
-      console.warn('⚠️ [Tablet] Failed to apply glossy iPad Pro mockup frame overlay:', e.message);
+      console.warn('⚠️ [Tablet] Failed to apply iPad Pro frame overlay:', e.message);
     }
   }
 
   /**
-   * Dynamically determines whether to inject an iPhone or iPad frame based on viewport width
+   * Dynamically determines whether to inject an iPhone, Android, or iPad frame
    */
   async injectDeviceFrame() {
     try {
       const viewport = this.page.viewportSize();
-      const isTablet = viewport && viewport.width >= 500;
+      const label = (process.env.PROCESS_LABEL || '').toLowerCase();
+      const isTablet = (viewport && viewport.width >= 700) || label.includes('ipad') || label.includes('tablet');
+      const isAndroid = label.includes('android') || label.includes('pixel') || label.includes('samsung');
       if (isTablet) {
         await this.injectIPadFrame();
+      } else if (isAndroid) {
+        await this.injectAndroidFrame();
       } else {
         await this.injectIPhoneFrame();
       }

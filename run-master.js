@@ -281,33 +281,40 @@ if (viewportArg === 'api') {
     
     if (viewportArg === 'tablet') {
       const iPad = devices['iPad Pro 11'];
+      const tabletHeight = isHeadless ? 1194 : 820;
       contextOptions = {
         ...contextOptions,
         ...iPad,
-        viewport: { width: 834, height: 1194 },
-        deviceScaleFactor: 2,
+        viewport: { width: 834, height: tabletHeight },
+        deviceScaleFactor: isHeadless ? 2 : 1,
         acceptDownloads: true,
         bypassCSP: true,
         javaScriptEnabled: true
       };
-      console.log(`📋 Emulated Device Profile: TABLET (iPad Pro 11) - [${label}]`);
+      console.log(`📋 Emulated Device Profile: TABLET (iPad Pro 11) - [${label}] (${contextOptions.viewport.width}x${contextOptions.viewport.height})`);
     } else if (viewportArg === 'mobile') {
+      // In headed mode on Linux, Chromium toolbar enforces ~500px min window width and ~88px chrome height.
+      // Matching headed viewport to 500x820 (still <576px mobile breakpoint, isMobile:true, hasTouch:true)
+      // eliminates the right-side white strip and bottom bezel cutoff so the full phone frame fits cleanly on screen.
+      const mobileHeight = isHeadless ? 932 : 820;
       if (label.includes('Android')) {
         const android = devices['Pixel 7'];
         contextOptions = {
           ...contextOptions,
           ...android,
+          viewport: { width: isHeadless ? 412 : 500, height: isHeadless ? 915 : mobileHeight },
+          deviceScaleFactor: isHeadless ? 2.625 : 1,
           acceptDownloads: true,
           bypassCSP: true,
           javaScriptEnabled: true
         };
-        console.log(`📋 Emulated Device Profile: MOBILE (Pixel 7) - [${label}]`);
+        console.log(`📋 Emulated Device Profile: MOBILE (Android Pixel 7) - [${label}] (${contextOptions.viewport.width}x${contextOptions.viewport.height})`);
       } else {
         const iPhone = devices['iPhone 15 Pro Max'];
         const iPhone17Pro = {
           ...iPhone,
-          viewport: { width: 430, height: 932 },
-          deviceScaleFactor: 3,
+          viewport: { width: isHeadless ? 430 : 500, height: mobileHeight },
+          deviceScaleFactor: isHeadless ? 3 : 1,
           userAgent: iPhone.userAgent.replace('iPhone OS 17_0', 'iPhone OS 18_0')
         };
         contextOptions = {
@@ -317,7 +324,7 @@ if (viewportArg === 'api') {
           bypassCSP: true,
           javaScriptEnabled: true
         };
-        console.log(`📋 Emulated Device Profile: MOBILE (iPhone 17 Pro Mode) - [${label}]`);
+        console.log(`📋 Emulated Device Profile: MOBILE (${label}) - [${label}] (${contextOptions.viewport.width}x${contextOptions.viewport.height})`);
       }
     } else {
       const isMacLabel = /mac/i.test(label);
@@ -389,15 +396,17 @@ if (viewportArg === 'api') {
           ];
         } else if (browserType === 'chromium') {
           if (viewportArg === 'mobile') {
-            const winW = (contextOptions.viewport?.width || 430) + 16;
-            const winH = Math.min((contextOptions.viewport?.height || 932) + 88, 980);
-            launchArgs = [`--window-size=${winW},${winH}`, '--window-position=80,30'];
+            const winW = contextOptions.viewport?.width || 500;
+            const winH = (contextOptions.viewport?.height || 820) + 88;
+            launchArgs = [`--window-size=${winW},${winH}`, '--window-position=710,55'];
           } else if (viewportArg === 'tablet') {
-            launchArgs = ['--window-size=860,960', '--window-position=80,30'];
+            const winW = contextOptions.viewport?.width || 834;
+            const winH = (contextOptions.viewport?.height || 820) + 88;
+            launchArgs = [`--window-size=${winW},${winH}`, '--window-position=540,55'];
           } else {
             const winW = contextOptions.viewport?.width || 1280;
-            const winH = Math.min((contextOptions.viewport?.height || 800) + 88, 980);
-            launchArgs = [`--window-size=${winW},${winH}`];
+            const winH = Math.min((contextOptions.viewport?.height || 800) + 88, 960);
+            launchArgs = [`--window-size=${winW},${winH}`, '--window-position=200,50'];
           }
         }
 
