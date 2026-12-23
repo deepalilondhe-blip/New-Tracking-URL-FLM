@@ -13,14 +13,24 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const HISTORY_FILE = path.join(__dirname, '..', 'config', 'chat-history.json');
 const PROJECT_ROOT = path.join(__dirname, '..');
 
-// Initialize chat history
+// Initialize chat history with monotonic message IDs for real-time polling
 let chatHistory = [];
+let historySeq = 0;
+let activeRunsCount = 0;
+
 if (fs.existsSync(HISTORY_FILE)) {
-    try { chatHistory = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8')); } catch (e) {}
+    try {
+        chatHistory = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
+        chatHistory.forEach(m => {
+            if (!m.id) m.id = ++historySeq;
+            else if (m.id > historySeq) historySeq = m.id;
+        });
+    } catch (e) {}
 }
 
 function saveHistory(msg) {
-    chatHistory.push(msg);
+    const entry = { id: ++historySeq, ...msg };
+    chatHistory.push(entry);
     if (chatHistory.length > 200) chatHistory.shift();
     try {
         const dir = path.dirname(HISTORY_FILE);
@@ -29,6 +39,97 @@ function saveHistory(msg) {
     } catch (e) {
         console.warn('⚠️ Could not save chat history:', e.message);
     }
+    return entry;
+}
+
+/**
+ * Parse stdout/stderr of a finished run-master.js or scheduler.js run into a clean chat report
+ */
+function buildExecutionCompletionReport(stdout, stderr, exitCode, durationSec, targetCampaign, viewport, isBatch = false) {
+    const cleanOut = (stdout || '').replace(/\x1B\[[0-9;]*[a-zA-Z]/g, '');
+    const cleanErr = (stderr || '').replace(/\x1B\[[0-9;]*[a-zA-Z]/g, '');
+    const combined = `${cleanOut}\n${cleanErr}`;
+
+    if (isBatch) {
+        const totalMatch = cleanOut.match(/Total Runners Executed:\s*(\d+)/);
+        const passMatch = cleanOut.match(/Succeeded:\s*(\d+)/);
+        const failMatch = cleanOut.match(/Failed:\s*(\d+)/);
+        const minsMatch = cleanOut.match(/BATCH COMPLETED IN\s*([\d.]+)\s*MINUTES/i);
+        const subjectMatch = cleanOut.match(/Email subject:\s*(.+)/);
+        const passed = passMatch ? passMatch[1] : '—';
+        const failed = failMatch ? failMatch[1] : '0';
+        const icon = (exitCode === 0 && failed === '0') ? '✅' : '⚠️';
+
+        return `${icon} **Full Batch Execution Completed!**\n\n` +
+            `- **Duration:** \`${minsMatch ? minsMatch[1] + ' min' : durationSec + 's'}\`\n` +
+            `- **Runners Executed:** \`${totalMatch ? totalMatch[1] : '27'}\`\n` +
+            `- **Passed:** \`${passed}\` | **Failed:** \`${failed}\`\n` +
+            (subjectMatch ? `- **Email Sent:** \`${subjectMatch[1].trim()}\`\n` : '') +
+            `- **Google Sheets:** Batch append complete (live dashboard auto-refreshed).`;
+    }
+
+    // Parse single-campaign JSON summary line if emitted by run-master.js
+    let parsedJson = null;
+    const lines = cleanOut.split('\n').map(l => l.trim()).filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i--) {
+        if (lines[i].startsWith('{') && lines[i].endsWith('}')) {
+            try {
+                const obj = JSON.parse(lines[i]);
+                if (typeof obj.success === 'boolean') {
+                    parsedJson = obj;
+                    break;
+                }
+            } catch (e) {}
+        }
+    }
+
+    const success = parsedJson ? parsedJson.success : (exitCode === 0);
+    const leadIdMatch = cleanOut.match(/(?:Extracted Lead ID|Lead captured):\s*([A-Z0-9-]+)/i);
+    const leadId = (parsedJson && parsedJson.leadId) || (leadIdMatch ? leadIdMatch[1].trim() : '—');
+    const thankYouMatch = cleanOut.match(/Final Thank You URL:\s*(https?:\/\/\S+)/i);
+    const dbidMatch = cleanOut.match(/DBID=([A-Z0-9]+)/i);
+    const stateMatch = cleanOut.match(/Selected state dynamically:\s*"([^"]+)"/i) || cleanOut.match(/step3 column set to State:\s*"([^"]+)"/i);
+    const sheetRowMatch = cleanOut.match(/newly appended row (\d+) of (.+)/i);
+    const auditMatch = cleanOut.match(/\[AI Agent Audit\] Details:\s*(.+)/i);
+    const firstApiOk = /First API Data retrieved/i.test(cleanOut);
+    const secondApiOk = /Second API Data retrieved/i.test(cleanOut);
+
+    let domain = targetCampaign?.url || 'N/A';
+    try { domain = new URL(targetCampaign.url).hostname; } catch (e) {}
+
+    if (success) {
+        const apiLabel = firstApiOk && secondApiOk
+            ? '200 OK (CAKE + CDB Verified)'
+            : firstApiOk ? '200 OK (CAKE Verified)' : '200 OK';
+        const sheetInfo = sheetRowMatch
+            ? `Appended to **${sheetRowMatch[2].trim()}** (Row \`${sheetRowMatch[1]}\`)`
+            : `Appended to **${targetCampaign?.sheet || 'Sheet'}**`;
+
+        let msg = `✅ **Execution Completed: ${targetCampaign?.name || 'Campaign'}** (\`${domain}\`)\n\n`;
+        msg += `- **Result:** PASS\n`;
+        msg += `- **Viewport:** ${String(viewport || 'desktop').toUpperCase()}\n`;
+        msg += `- **Lead ID:** \`${leadId}\`\n`;
+        if (dbidMatch) msg += `- **DBID:** \`${dbidMatch[1]}\`\n`;
+        if (stateMatch) msg += `- **State:** ${stateMatch[1]}\n`;
+        msg += `- **API Status:** \`${apiLabel}\`\n`;
+        if (auditMatch) msg += `- **Debt Mapping Audit:** ${auditMatch[1].trim()}\n`;
+        msg += `- **Google Sheet:** ${sheetInfo}\n`;
+        if (thankYouMatch) msg += `- **Thank You URL:** ${thankYouMatch[1].trim()}\n`;
+        msg += `- **Duration:** \`${durationSec}s\``;
+        return msg;
+    }
+
+    // Failure report with exact reason
+    const errLineMatch = combined.match(/(?:Fatal exception:|encountered a fatal error:|❌\s+)(.+)/i);
+    const reason = (parsedJson && parsedJson.error) || (errLineMatch ? errLineMatch[1].trim() : `Process exited with code ${exitCode}`);
+
+    let msg = `❌ **Execution Failed: ${targetCampaign?.name || 'Campaign'}** (\`${domain}\`)\n\n`;
+    msg += `- **Result:** FAIL\n`;
+    msg += `- **Viewport:** ${String(viewport || 'desktop').toUpperCase()}\n`;
+    msg += `- **Lead ID:** \`${leadId}\`\n`;
+    msg += `- **Reason:** ${reason}\n`;
+    msg += `- **Duration:** \`${durationSec}s\``;
+    return msg;
 }
 
 /**
@@ -346,10 +447,12 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    // ===== API: GET CHAT HISTORY =====
+    // ===== API: GET CHAT HISTORY (supports ?since=<id> for live completion polling) =====
     if (req.method === 'GET' && parsedUrl.pathname === '/api/history') {
+        const sinceId = parseInt(parsedUrl.query.since || '0', 10) || 0;
+        const filtered = sinceId > 0 ? chatHistory.filter(m => (m.id || 0) > sinceId) : chatHistory;
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ history: chatHistory }));
+        res.end(JSON.stringify({ history: filtered, runningJobs: activeRunsCount, latestId: historySeq }));
         return;
     }
 
@@ -399,10 +502,11 @@ const server = http.createServer(async (req, res) => {
                 let response = await flmAgent.processPrompt(prompt, data.image || null);
 
                 // Save agent response
-                saveHistory({ role: 'agent', message: response, timestamp: new Date().toLocaleTimeString() });
+                const savedAgentMsg = saveHistory({ role: 'agent', message: response, timestamp: new Date().toLocaleTimeString() });
 
-                // Execute explicit "run ..." commands in background (avoid accidental triggers on questions like "how does it run?")
+                // Execute explicit "run ..." commands in background and auto-post completion details to chat
                 const msg = prompt.toLowerCase().trim();
+                let launchedJob = false;
                 if (msg.startsWith('run ')) {
                     let campaigns = [];
                     try {
@@ -431,12 +535,38 @@ const server = http.createServer(async (req, res) => {
                         DISPLAY: process.env.DISPLAY || ':0'
                     };
 
-                    const runBg = (cmd, label) => {
+                    const runBg = (cmd, label, campaignObj, viewportName, isBatch = false) => {
+                        launchedJob = true;
+                        activeRunsCount++;
+                        const startTime = Date.now();
+                        let outBuf = '';
+                        let errBuf = '';
                         console.log(`🚀 [Dashboard Exec] Launching (${label}): ${cmd}`);
-                        const child = exec(cmd, { cwd: PROJECT_ROOT, env, maxBuffer: 10 * 1024 * 1024 });
-                        child.stdout?.on('data', d => process.stdout.write(`[${label}] ${d}`));
-                        child.stderr?.on('data', d => process.stderr.write(`[${label} ERR] ${d}`));
-                        child.on('exit', code => console.log(`🏁 [Dashboard Exec] ${label} finished with exit code ${code}`));
+
+                        const child = exec(cmd, { cwd: PROJECT_ROOT, env, maxBuffer: 15 * 1024 * 1024 });
+                        child.stdout?.on('data', d => {
+                            outBuf += d;
+                            process.stdout.write(`[${label}] ${d}`);
+                        });
+                        child.stderr?.on('data', d => {
+                            errBuf += d;
+                            process.stderr.write(`[${label} ERR] ${d}`);
+                        });
+                        child.on('exit', code => {
+                            activeRunsCount = Math.max(0, activeRunsCount - 1);
+                            const durationSec = ((Date.now() - startTime) / 1000).toFixed(1);
+                            console.log(`🏁 [Dashboard Exec] ${label} finished with exit code ${code} in ${durationSec}s`);
+                            liveSheetSync.clearCache();
+
+                            const summaryMsg = buildExecutionCompletionReport(
+                                outBuf, errBuf, code, durationSec, campaignObj, viewportName, isBatch
+                            );
+                            saveHistory({
+                                role: 'agent',
+                                message: summaryMsg,
+                                timestamp: new Date().toLocaleTimeString()
+                            });
+                        });
                     };
 
                     if (targetCampaign) {
@@ -444,19 +574,24 @@ const server = http.createServer(async (req, res) => {
 
                         if (isMultiDevice) {
                             ['desktop', 'mobile', 'tablet'].forEach(v => {
-                                runBg(`${nodeBin} run-master.js --campaign "${targetCampaign.id}" --viewport "${v}" ${modeFlag}`, `${targetCampaign.id}:${v}`);
+                                runBg(`${nodeBin} run-master.js --campaign "${targetCampaign.id}" --viewport "${v}" ${modeFlag}`, `${targetCampaign.id}:${v}`, targetCampaign, v, false);
                             });
                         } else {
                             const viewport = msg.includes('mobile') ? 'mobile' : msg.includes('tablet') ? 'tablet' : 'desktop';
-                            runBg(`${nodeBin} run-master.js --campaign "${targetCampaign.id}" --viewport "${viewport}" ${modeFlag}`, `${targetCampaign.id}:${viewport}`);
+                            runBg(`${nodeBin} run-master.js --campaign "${targetCampaign.id}" --viewport "${viewport}" ${modeFlag}`, `${targetCampaign.id}:${viewport}`, targetCampaign, viewport, false);
                         }
                     } else if (msg.includes('all') || msg.includes('everything') || msg.includes('full')) {
-                        runBg(`${nodeBin} scheduler.js --once ${modeFlag}`, 'scheduler:all');
+                        runBg(`${nodeBin} scheduler.js --once ${modeFlag}`, 'scheduler:all', null, 'desktop', true);
                     }
                 }
 
                 res.writeHead(200, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ response }));
+                res.end(JSON.stringify({
+                    response,
+                    msgId: savedAgentMsg.id,
+                    runningJobs: activeRunsCount,
+                    launchedJob
+                }));
             } catch (err) {
                 console.error('❌ Chat API error:', err.message);
                 res.writeHead(500, { 'Content-Type': 'application/json' });

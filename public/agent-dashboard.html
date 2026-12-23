@@ -637,7 +637,7 @@
                     </div>
                     <div class="chat-title-text">
                         <h3>FLM Agent</h3>
-                        <span>● Online — Deep Project Knowledge Active</span>
+                        <span id="chat-subtitle">● Online — Deep Project Knowledge Active</span>
                     </div>
                 </div>
             </div>
@@ -740,26 +740,71 @@
             }
         }
 
-        // ===== LOAD HISTORY =====
+        // ===== LOAD HISTORY & LIVE COMPLETION POLLER =====
+        let lastSeenMsgId = 0;
+        let jobPollTimer = null;
+
+        function updateRunningSubtitle(runningJobs) {
+            const sub = document.getElementById('chat-subtitle');
+            if (!sub) return;
+            if (runningJobs > 0) {
+                sub.textContent = `⏳ Running automation (${runningJobs} active) — Completion details will appear automatically...`;
+                sub.style.color = 'var(--amber)';
+            } else {
+                sub.textContent = '● Online — Deep Project Knowledge Active';
+                sub.style.color = 'var(--green)';
+            }
+        }
+
+        function appendHistoryItem(item) {
+            const messages = document.getElementById('chat-messages');
+            const msg = document.createElement('div');
+            msg.className = `message msg-${item.role}`;
+            if (item.hasImage) {
+                msg.innerHTML = `📸 [Visual Data Attached]<br>${renderMarkdown(item.message)}`;
+            } else {
+                msg.innerHTML = renderMarkdown(item.message);
+            }
+            messages.appendChild(msg);
+            messages.scrollTop = messages.scrollHeight;
+            if (item.id && item.id > lastSeenMsgId) lastSeenMsgId = item.id;
+        }
+
+        function startJobPolling() {
+            if (jobPollTimer) return;
+            jobPollTimer = setInterval(async () => {
+                try {
+                    const res = await fetch(`/api/history?since=${lastSeenMsgId}`);
+                    const data = await res.json();
+                    updateRunningSubtitle(data.runningJobs || 0);
+
+                    if (data.history && data.history.length > 0) {
+                        data.history.forEach(item => appendHistoryItem(item));
+                        loadStats();
+                        if (document.getElementById('view-campaigns').classList.contains('active')) loadCampaigns();
+                        if (document.getElementById('view-logs').classList.contains('active')) loadLogs('all');
+                    }
+
+                    if (!data.runningJobs || data.runningJobs <= 0) {
+                        clearInterval(jobPollTimer);
+                        jobPollTimer = null;
+                        updateRunningSubtitle(0);
+                        loadStats();
+                    }
+                } catch (e) {}
+            }, 3000);
+        }
+
         async function loadHistory() {
             try {
                 const res = await fetch('/api/history');
                 const data = await res.json();
-                const messages = document.getElementById('chat-messages');
-
+                if (data.latestId && data.latestId > lastSeenMsgId) lastSeenMsgId = data.latestId;
                 if (data.history && data.history.length > 0) {
-                    data.history.forEach(item => {
-                        const msg = document.createElement('div');
-                        msg.className = `message msg-${item.role}`;
-                        if (item.hasImage) {
-                            msg.innerHTML = `📸 [Visual Data Attached]<br>${renderMarkdown(item.message)}`;
-                        } else {
-                            msg.innerHTML = renderMarkdown(item.message);
-                        }
-                        messages.appendChild(msg);
-                    });
-                    messages.scrollTop = messages.scrollHeight;
+                    data.history.forEach(item => appendHistoryItem(item));
                 }
+                updateRunningSubtitle(data.runningJobs || 0);
+                if (data.runningJobs > 0) startJobPolling();
             } catch (e) {
                 console.error("Failed to load history");
             }
@@ -926,6 +971,12 @@
                 agentMsg.className = 'message msg-agent';
                 agentMsg.innerHTML = renderMarkdown(data.response);
                 messages.appendChild(agentMsg);
+
+                if (data.msgId && data.msgId > lastSeenMsgId) lastSeenMsgId = data.msgId;
+                if (data.runningJobs > 0 || data.launchedJob) {
+                    updateRunningSubtitle(data.runningJobs || 1);
+                    startJobPolling();
+                }
 
                 // Refresh stats after each chat
                 loadStats();

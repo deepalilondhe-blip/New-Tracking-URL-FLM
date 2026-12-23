@@ -320,9 +320,14 @@ function extractRequestedDate(promptText) {
     return null;
 }
 
+function clearCache() {
+    cache = { fetchedAt: 0, data: null };
+}
+
 module.exports = {
     getLiveSheetData,
     getReportForDate,
     extractRequestedDate,
-    parseSheetDateTime
+    parseSheetDateTime,
+    clearCache
 };
