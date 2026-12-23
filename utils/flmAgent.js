@@ -87,7 +87,9 @@ class AIAgent {
                 'Deferred Slack & Google Chat failure alerts until post-retry confirmation to eliminate false alarms.',
                 'Redesigned HTML email report in Times New Roman with actual domain links, removed Thank You URL column, single green PASS / red FAIL RESULT column, HTTP API status codes for Pass & Fail, TIME column, consecutive Attempt 1 / Attempt 2 rows keeping URL Count - 27, and clean top failure box.',
                 'Switched SMTP sender to dedicated service account flm.kmdev@bytestechnolab.com with display name "FLM Automation" (removed personal name "Deepali Londhe").',
-                'Added mansi.kriplani@bytestechnolab.com to team CC list and verified all 27 active Google Sheet tabs append cleanly on server cron runs (retired 1800 tab deleted).'
+                'Added mansi.kriplani@bytestechnolab.com to team CC list and verified all 27 active Google Sheet tabs append cleanly on server cron runs (retired 1800 tab deleted).',
+                'Added Real-Time Google Sheets Live Sync (utils/liveSheetSync.js) to FLM Agent Dashboard so localhost:3000 automatically displays live Linux server results and historical date reports without SSH.',
+                'Added natural-language real-device emulation (Burgundy Titanium iPhone 17 Pro, Android Pixel 7, 1024x720 Landscape iPad Pro 11, Mac Desktop) with automatic post-run completion reports in chat and live health/compare/lead-lookup tools.'
             ],
             troubleshooting: {
                 'invalid lead id': 'Synthetic CKM* / TEST / DUPLICATE Lead IDs are strictly rejected before API/Sheet append and automatically retried (3 internal attempts + 35s Attempt 2 fallback).',
@@ -295,13 +297,132 @@ class AIAgent {
             }
         }
 
-        // 2. TRUE AI INTEGRATION
+        // 1B. INSTANT BUILT-IN QA TOOLS (Direct Live Execution — Fast & Immune to AI 503 Spikes!)
+
+        // Tool 1: Compare Two Dates ("compare Dec 22 vs Dec 23", "compare yesterday vs today")
+        if (/\b(compare|diff|vs\.?)\b/i.test(msg)) {
+            try {
+                const dates = liveSheetSync.extractMultipleDates(prompt);
+                const cmp = await liveSheetSync.compareDates(dates[0] || null, dates[1] || null, false);
+                let out = `### ⚖️ Date Comparison: ${cmp.dateA} vs ${cmp.dateB}\n\n`;
+                out += `- **${cmp.dateA}:** \`${cmp.passedA} / ${cmp.total}\` Passed\n`;
+                out += `- **${cmp.dateB}:** \`${cmp.passedB} / ${cmp.total}\` Passed\n`;
+                out += `- **Newly Missing on ${cmp.dateB}:** ${cmp.newlyFailed.length > 0 ? cmp.newlyFailed.join(', ') : 'None (0 regressions!)'}\n`;
+                out += `- **Recovered on ${cmp.dateB}:** ${cmp.recovered.length > 0 ? cmp.recovered.join(', ') : 'None'}\n\n`;
+                out += `**Side-by-Side Campaign Details (27 Active URLs):**\n`;
+                cmp.rows.forEach((r, idx) => {
+                    const iconA = r.passA ? '✅' : '❌';
+                    const iconB = r.passB ? '✅' : '❌';
+                    out += `${idx + 1}. **${r.name}** (\`${r.domain}\`) — ${cmp.dateA}: ${iconA} \`${r.leadA}\` | ${cmp.dateB}: ${iconB} \`${r.leadB}\`\n`;
+                });
+                return out;
+            } catch (e) {
+                console.warn('Compare tool error:', e.message);
+            }
+        }
+
+        // Tool 2: Live Lead ID Lookup ("check lead EC2269D3", "lookup lead 5E37D977")
+        const leadLookupMatch = prompt.match(/\b(?:check|lookup|verify|inspect|find)\s+lead(?:\s+id)?[:\s#-]*([A-Za-z0-9]{6,12})\b/i);
+        if (leadLookupMatch) {
+            const leadId = leadLookupMatch[1].toUpperCase();
+            try {
+                const { callFirstApi, callSecondApi } = require('./apiUtils');
+                const firstData = await callFirstApi(leadId);
+                if (!firstData || (!firstData.id && !firstData.affiliateId && !firstData.campaignId && !firstData.income)) {
+                    return `⚠️ **Lead Lookup: \`${leadId}\`**\n\nNo record found in the CAKE 1st API for Lead ID \`${leadId}\`. Double-check the Lead ID or confirm it was submitted successfully.`;
+                }
+                let secondData = { dbid: '', cdbStatus: 'N/A', cdbEmail: 'N/A' };
+                const domainHint = firstData.page ? (firstData.page.startsWith('http') ? firstData.page : `https://${firstData.page.split('/')[0]}`) : '';
+                if (domainHint) {
+                    secondData = await callSecondApi(leadId, domainHint);
+                }
+                return `### 🔍 Live Lead Verification: \`${leadId}\`\n\n` +
+                    `- **1st API (CAKE):** Verified (\`200 OK\`)\n` +
+                    `- **Affiliate ID:** \`${firstData.affiliateId || '—'}\` | **Campaign ID:** \`${firstData.campaignId || '—'}\`\n` +
+                    `- **Tax Debt / Income:** \`${firstData.income || '—'}\`\n` +
+                    `- **State:** \`${firstData.state || '—'}\` | **Phone:** \`${firstData.phone || '—'}\`\n` +
+                    `- **Page Origin:** \`${firstData.page || '—'}\`\n` +
+                    `- **Neustar:** \`${firstData.neustar || '—'}\` (${firstData.neustarDisposition || 'N/A'})\n` +
+                    `- **Pixel Fired:** \`${firstData.pixelFired || '—'}\`\n` +
+                    `- **2nd API (CDB) DBID:** \`${secondData.dbid || '—'}\` | **CDB Status:** \`${secondData.cdbStatus || 'N/A'}\``;
+            } catch (e) {
+                return `⚠️ **Lead Lookup Failed for \`${leadId}\`:** ${e.message}`;
+            }
+        }
+
+        // Tool 3: Live URL Health Ping ("check health", "ping urls", "ping all urls", "is etr up")
+        if (/\b(ping\s+(?:all\s+)?urls?|check\s+(?:all\s+)?(?:url\s+)?health|health\s*check|urls?\s+up)\b/i.test(msg)) {
+            try {
+                const axios = require('axios');
+                const campaigns = this.loadCampaigns().filter(c => !c.disabled);
+                // Check if user asked for one specific campaign
+                const sorted = [...campaigns].sort((a, b) => Math.max(b.name.length, b.id.length) - Math.max(a.name.length, a.id.length));
+                const single = sorted.find(c => msg.includes(c.id.toLowerCase()) || new RegExp(`\\b${c.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(msg));
+                const targets = single ? [single] : campaigns;
+
+                const results = await Promise.all(targets.map(async (c) => {
+                    const t0 = Date.now();
+                    let domain = c.url;
+                    try { domain = new URL(c.url).hostname; } catch (e) {}
+                    try {
+                        const r = await axios.get(c.url, {
+                            timeout: 9000,
+                            validateStatus: () => true,
+                            headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36' }
+                        });
+                        const ms = Date.now() - t0;
+                        const up = r.status >= 200 && r.status < 500;
+                        return { name: c.name, domain, up, code: r.status, ms };
+                    } catch (err) {
+                        return { name: c.name, domain, up: false, code: 'ERR', ms: Date.now() - t0, err: err.code || err.message };
+                    }
+                }));
+
+                const healthyCount = results.filter(r => r.up).length;
+                let out = `### 🩺 Live URL Health Check (${healthyCount} / ${results.length} Reachable — No Leads Submitted)\n\n`;
+                results.forEach((r, i) => {
+                    const icon = r.up ? '✅' : '❌';
+                    const info = r.up ? `HTTP ${r.code} (${r.ms}ms)` : `${r.code} — ${r.err || 'Unreachable'} (${r.ms}ms)`;
+                    out += `${i + 1}. ${icon} **${r.name}** (\`${r.domain}\`) — \`${info}\`\n`;
+                });
+                return out;
+            } catch (e) {
+                return `⚠️ **Health Check Error:** ${e.message}`;
+            }
+        }
+
+        // Tool 4: Weekly Stability & Flaky URL Summary ("weekly summary", "last 7 days", "flaky urls")
+        if (/\b(weekly\s*(?:health|summary|report)|last\s*\d+\s*days|flaky\s*urls?|most\s*failed)\b/i.test(msg)) {
+            try {
+                const daysMatch = msg.match(/last\s*(\d+)\s*days/);
+                const days = daysMatch ? Math.min(14, Math.max(2, parseInt(daysMatch[1], 10))) : 7;
+                const wk = await liveSheetSync.getWeeklySummary(days, false);
+                let out = `### 📈 Weekly Health & Stability Summary (${wk.dateRange})\n\n`;
+                out += `**Daily Pass Totals (Last ${wk.daysAnalyzed} Active Days):**\n`;
+                wk.dailyTotals.forEach(d => {
+                    const icon = d.missing === 0 ? '✅' : '⚠️';
+                    out += `- ${icon} **${d.date}:** \`${d.passed} / ${d.total}\` passed (${d.missing} missing)\n`;
+                });
+                out += `\n**Flaky / Missed Campaigns:**\n`;
+                if (wk.flaky.length === 0) {
+                    out += `- ✅ **Zero flaky URLs!** All **${wk.totalCampaigns} active campaigns** have a **100% pass rate** across all ${wk.daysAnalyzed} days.\n`;
+                } else {
+                    wk.flaky.forEach(f => {
+                        out += `- ⚠️ **${f.name}:** \`${f.passedDays}/${f.totalDays}\` (${f.rate}%) — Missed on: ${f.missedDates.join(', ')}\n`;
+                    });
+                }
+                return out;
+            } catch (e) {
+                console.warn('Weekly summary tool error:', e.message);
+            }
+        }
+
+        // 2. TRUE AI INTEGRATION (With Automatic Multi-Model Failover & Retry on 503/429)
         const apiKey = process.env.GEMINI_API_KEY;
         if (apiKey) {
             try {
                 const { GoogleGenerativeAI } = require('@google/generative-ai');
                 const genAI = new GoogleGenerativeAI(apiKey);
-                const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
 
                 // Construct Deep Live Project Context (Real-Time Google Sheets Sync + Local Logs)
                 const todayIso = new Date().toISOString().split('T')[0];
@@ -436,11 +557,27 @@ Answer the user's request with 100% factual accuracy using the live server Googl
                     }
                 }
 
-                const result = await model.generateContent(contentParts);
-                return result.response.text();
+                const modelChain = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+                let lastErr = null;
+                for (const modelName of modelChain) {
+                    for (let attempt = 1; attempt <= 2; attempt++) {
+                        try {
+                            const model = genAI.getGenerativeModel({ model: modelName });
+                            const result = await model.generateContent(contentParts);
+                            return result.response.text();
+                        } catch (mErr) {
+                            lastErr = mErr;
+                            const isTransient = /503|429|overloaded|high demand|temporarily|unavailable/i.test(mErr.message || '');
+                            console.warn(`⚠️ FLM Agent model "${modelName}" attempt ${attempt} failed: ${mErr.message}`);
+                            if (!isTransient) break; // Non-transient error -> move straight to fallback model
+                            if (attempt === 1) await new Promise(r => setTimeout(r, 1200));
+                        }
+                    }
+                }
+                throw lastErr || new Error('All AI models temporarily busy');
             } catch (err) {
-                console.error("FLM Agent AI Error:", err);
-                return `⚠️ **FLM Agent Engine Error:** Could not process the request right now (${err.message}). Please try again in a moment.`;
+                console.error("FLM Agent AI Error:", err.message);
+                return `⚠️ **FLM Agent Temporary Busy Notice:** The AI engine is experiencing a brief high-traffic spike right now. Please retry in a few seconds — or use instant built-in commands like **\`compare Dec 22 vs Dec 23\`**, **\`weekly summary\`**, **\`check health\`**, **\`check lead <ID>\`**, or **\`run etr headed i phone 17 pro\`**!`;
             }
         }
 

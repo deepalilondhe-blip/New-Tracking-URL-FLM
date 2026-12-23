@@ -640,6 +640,7 @@
                         <span id="chat-subtitle">● Online — Deep Project Knowledge Active</span>
                     </div>
                 </div>
+                <button onclick="clearChatHistory()" style="background:rgba(255,255,255,0.05);border:1px solid var(--card-border);color:var(--text-muted);padding:6px 12px;border-radius:8px;font-size:11.5px;cursor:pointer;">🗑️ Clear Chat</button>
             </div>
 
             <div class="messages" id="chat-messages">
@@ -652,12 +653,12 @@
 
             <div class="quick-actions">
                 <div class="chip" onclick="quickSend('What is the status?')">📊 Campaign Status</div>
+                <div class="chip" onclick="quickSend('compare yesterday vs today')">⚖️ Compare 2 Days</div>
+                <div class="chip" onclick="quickSend('weekly summary')">📈 Weekly Health</div>
+                <div class="chip" onclick="quickSend('check health')">🩺 Ping 27 URLs</div>
                 <div class="chip" onclick="quickSend('Show errors')">🚨 Show Errors</div>
-                <div class="chip" onclick="quickSend('What is the income mapping?')">💰 Income Mapping</div>
-                <div class="chip" onclick="quickSend('What campaigns are pending?')">⏳ Pending Runs</div>
                 <div class="chip" onclick="quickSend('Explain the pipeline')">🔄 Pipeline</div>
                 <div class="chip" onclick="quickSend('List all campaigns')">📋 All Campaigns</div>
-                <div class="chip" onclick="quickSend('Help')">❓ Help</div>
             </div>
 
             <div class="image-preview-bar" id="image-preview-bar">
@@ -760,14 +761,29 @@
             const messages = document.getElementById('chat-messages');
             const msg = document.createElement('div');
             msg.className = `message msg-${item.role}`;
+            let html = '';
             if (item.hasImage) {
-                msg.innerHTML = `📸 [Visual Data Attached]<br>${renderMarkdown(item.message)}`;
-            } else {
-                msg.innerHTML = renderMarkdown(item.message);
+                html += `📸 [Visual Data Attached]<br>`;
             }
+            html += renderMarkdown(item.message);
+            if (item.image) {
+                html += `<br><br><div style="font-size:11px;color:var(--red);margin-bottom:6px;">📸 Auto-Captured Failure Screenshot:</div><img src="${item.image}" style="max-width:100%;max-height:360px;border-radius:10px;border:1px solid rgba(239,68,68,0.4);">`;
+            }
+            msg.innerHTML = html;
             messages.appendChild(msg);
             messages.scrollTop = messages.scrollHeight;
             if (item.id && item.id > lastSeenMsgId) lastSeenMsgId = item.id;
+        }
+
+        async function clearChatHistory() {
+            try {
+                await fetch('/api/history/clear', { method: 'POST' });
+                const messages = document.getElementById('chat-messages');
+                const firstWelcome = messages.firstElementChild ? messages.firstElementChild.outerHTML : '';
+                messages.innerHTML = firstWelcome;
+            } catch (e) {
+                console.error('Failed to clear chat history');
+            }
         }
 
         function startJobPolling() {

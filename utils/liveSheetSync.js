@@ -324,10 +324,153 @@ function clearCache() {
     cache = { fetchedAt: 0, data: null };
 }
 
+/**
+ * Extract ALL dates mentioned in a prompt (e.g. "compare Dec 22 vs Dec 23" -> ['2026-12-22', '2026-12-23'])
+ */
+function extractMultipleDates(promptText) {
+    if (!promptText) return [];
+    const text = promptText.toLowerCase();
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const found = [];
+
+    const toIso = (d) => {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    };
+
+    const pushUnique = (iso) => {
+        if (iso && !found.includes(iso)) found.push(iso);
+    };
+
+    if (/\b(yesterday|kal|kalcha)\b/i.test(text)) {
+        pushUnique(toIso(new Date(now.getTime() - 24 * 60 * 60 * 1000)));
+    }
+    if (/\b(today|aaj|ajcha|aajcha)\b/i.test(text)) {
+        pushUnique(toIso(now));
+    }
+
+    const months = {
+        jan: '01', january: '01', feb: '02', february: '02', mar: '03', march: '03',
+        apr: '04', april: '04', may: '05', jun: '06', june: '06', jul: '07', july: '07',
+        aug: '08', august: '08', sep: '09', sept: '09', september: '09',
+        oct: '10', october: '10', nov: '11', november: '11', dec: '12', december: '12'
+    };
+    const monthNames = Object.keys(months).join('|');
+
+    // Collect all explicit dates in order of appearance
+    const matches = [];
+    const patterns = [
+        { rx: /\b(20\d{2})[-\/](\d{1,2})[-\/](\d{1,2})\b/g, fn: m => `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` },
+        { rx: /\b(\d{1,2})[-\/](\d{1,2})[-\/](20\d{2})\b/g, fn: m => `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` },
+        { rx: new RegExp(`\\b(${monthNames})\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s*(20\\d{2}))?\\b`, 'gi'), fn: m => `${m[3] || currentYear}-${months[m[1].toLowerCase()]}-${m[2].padStart(2, '0')}` },
+        { rx: new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${monthNames})(?:,?\\s*(20\\d{2}))?\\b`, 'gi'), fn: m => `${m[3] || currentYear}-${months[m[2].toLowerCase()]}-${m[1].padStart(2, '0')}` }
+    ];
+
+    for (const p of patterns) {
+        let m;
+        while ((m = p.rx.exec(text)) !== null) {
+            matches.push({ idx: m.index, iso: p.fn(m) });
+        }
+    }
+    matches.sort((a, b) => a.idx - b.idx);
+    matches.forEach(item => pushUnique(item.iso));
+
+    return found;
+}
+
+/**
+ * Compare two dates side-by-side from live Google Sheets data
+ */
+async function compareDates(dateA, dateB, forceRefresh = false) {
+    const live = await getLiveSheetData(forceRefresh);
+    const dates = live.sortedDates || [];
+    const resolvedB = dateB || dates[dates.length - 1] || null;
+    const resolvedA = dateA || dates[dates.length - 2] || resolvedB;
+
+    const repA = await getReportForDate(resolvedA, false);
+    const repB = await getReportForDate(resolvedB, false);
+    const mapA = new Map(repA.runs.map(r => [r.campaignId, r]));
+    const mapB = new Map(repB.runs.map(r => [r.campaignId, r]));
+
+    const rows = [];
+    const newlyFailed = [];
+    const recovered = [];
+
+    for (const c of live.campaigns) {
+        const a = mapA.get(c.id);
+        const b = mapB.get(c.id);
+        const passA = !!(a && a.success);
+        const passB = !!(b && b.success);
+        if (passA && !passB) newlyFailed.push(c.name);
+        if (!passA && passB) recovered.push(c.name);
+        rows.push({
+            name: c.name,
+            domain: (b && b.domain) || (a && a.domain) || c.url,
+            passA,
+            passB,
+            leadA: (a && a.leadId) || '—',
+            leadB: (b && b.leadId) || '—',
+            runsA: (a && a.runsOnDate) || 0,
+            runsB: (b && b.runsOnDate) || 0
+        });
+    }
+
+    return {
+        dateA: repA.date,
+        dateB: repB.date,
+        passedA: repA.passed,
+        passedB: repB.passed,
+        total: live.campaigns.length,
+        newlyFailed,
+        recovered,
+        rows
+    };
+}
+
+/**
+ * Compute weekly stability & flaky-URL report across the last N logged dates
+ */
+async function getWeeklySummary(days = 7, forceRefresh = false) {
+    const live = await getLiveSheetData(forceRefresh);
+    const targetDates = (live.sortedDates || []).slice(-days);
+    const perCampaign = live.campaigns.map(c => {
+        let passedDays = 0;
+        const missedDates = [];
+        for (const d of targetDates) {
+            const list = (live.byDate[d] && live.byDate[d][c.id]) || [];
+            if (list.some(e => e.success)) passedDays++;
+            else missedDates.push(d);
+        }
+        const rate = targetDates.length > 0 ? Number(((passedDays / targetDates.length) * 100).toFixed(1)) : 100;
+        return { name: c.name, sheet: c.sheet, passedDays, totalDays: targetDates.length, rate, missedDates };
+    });
+
+    const flaky = perCampaign.filter(c => c.missedDates.length > 0).sort((a, b) => a.rate - b.rate);
+    const dailyTotals = targetDates.slice().reverse().map(d => {
+        const passed = live.campaigns.filter(c => ((live.byDate[d] && live.byDate[d][c.id]) || []).some(e => e.success)).length;
+        return { date: d, passed, total: live.campaigns.length, missing: live.campaigns.length - passed };
+    });
+
+    return {
+        daysAnalyzed: targetDates.length,
+        dateRange: targetDates.length > 0 ? `${targetDates[0]} to ${targetDates[targetDates.length - 1]}` : 'N/A',
+        totalCampaigns: live.campaigns.length,
+        dailyTotals,
+        flaky,
+        perCampaign
+    };
+}
+
 module.exports = {
     getLiveSheetData,
     getReportForDate,
     extractRequestedDate,
+    extractMultipleDates,
+    compareDates,
+    getWeeklySummary,
     parseSheetDateTime,
     clearCache
 };

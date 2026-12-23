@@ -287,6 +287,7 @@ async function getStats(forceRefresh = false) {
     };
 }
 
+
 /**
  * Get campaign statuses
  */
@@ -448,6 +449,17 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
+    // ===== API: CLEAR CHAT HISTORY =====
+    if (req.method === 'POST' && parsedUrl.pathname === '/api/history/clear') {
+        chatHistory = [];
+        try {
+            if (fs.existsSync(HISTORY_FILE)) fs.writeFileSync(HISTORY_FILE, '[]');
+        } catch (e) {}
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ cleared: true, latestId: historySeq }));
+        return;
+    }
+
     // ===== API: GET CHAT HISTORY (supports ?since=<id> for live completion polling) =====
     if (req.method === 'GET' && parsedUrl.pathname === '/api/history') {
         const sinceId = parseInt(parsedUrl.query.since || '0', 10) || 0;
@@ -564,9 +576,28 @@ const server = http.createServer(async (req, res) => {
                             const summaryMsg = buildExecutionCompletionReport(
                                 outBuf, errBuf, code, durationSec, campaignObj, viewportName, isBatch, customProfile
                             );
+
+                            // Auto-attach failure screenshot directly in chat when a test run fails
+                            let failImgDataUri = null;
+                            if (code !== 0 && campaignObj && !isBatch) {
+                                const shotCandidates = [
+                                    path.join(PROJECT_ROOT, 'traces', `FAILURE_${campaignObj.id}_${viewportName}.png`),
+                                    path.join(PROJECT_ROOT, 'traces', `FAILURE_${campaignObj.id}_${viewportName}_attempt_3.png`),
+                                    path.join(PROJECT_ROOT, 'traces', `FAILURE_${campaignObj.id}_${viewportName}_attempt_1.png`)
+                                ];
+                                const foundShot = shotCandidates.find(p => fs.existsSync(p));
+                                if (foundShot) {
+                                    try {
+                                        const b64 = fs.readFileSync(foundShot).toString('base64');
+                                        failImgDataUri = `data:image/png;base64,${b64}`;
+                                    } catch (e) {}
+                                }
+                            }
+
                             saveHistory({
                                 role: 'agent',
                                 message: summaryMsg,
+                                image: failImgDataUri,
                                 timestamp: new Date().toLocaleTimeString()
                             });
                         });
