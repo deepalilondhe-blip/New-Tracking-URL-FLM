@@ -405,32 +405,53 @@ const server = http.createServer(async (req, res) => {
                 const msg = prompt.toLowerCase().trim();
                 if (msg.startsWith('run ')) {
                     let campaigns = [];
-                    try { campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8')); } catch (e) {}
+                    try {
+                        campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8'))
+                            .filter(c => !c.disabled);
+                    } catch (e) {}
 
+                    // Match longest campaign id/name first so "fsi ppc" matches before "fsi"
+                    const sortedCampaigns = [...campaigns].sort((a, b) =>
+                        Math.max(b.name.length, b.id.length) - Math.max(a.name.length, a.id.length)
+                    );
                     let targetCampaign = null;
-                    for (const c of campaigns) {
-                        if (msg.includes(c.id.toLowerCase()) || msg.includes(c.name.toLowerCase().split(' ')[0].toLowerCase())) {
+                    for (const c of sortedCampaigns) {
+                        if (msg.includes(c.id.toLowerCase()) || msg.includes(c.name.toLowerCase())) {
                             targetCampaign = c;
                             break;
                         }
                     }
 
                     const isHeaded = !msg.includes('headless');
-                    const env = { ...process.env, HEADLESS: isHeaded ? 'false' : 'true' };
+                    const modeFlag = isHeaded ? '--headed' : '--headless';
+                    const nodeBin = `"${process.execPath}"`;
+                    const env = {
+                        ...process.env,
+                        HEADLESS: isHeaded ? 'false' : 'true',
+                        DISPLAY: process.env.DISPLAY || ':0'
+                    };
+
+                    const runBg = (cmd, label) => {
+                        console.log(`🚀 [Dashboard Exec] Launching (${label}): ${cmd}`);
+                        const child = exec(cmd, { cwd: PROJECT_ROOT, env, maxBuffer: 10 * 1024 * 1024 });
+                        child.stdout?.on('data', d => process.stdout.write(`[${label}] ${d}`));
+                        child.stderr?.on('data', d => process.stderr.write(`[${label} ERR] ${d}`));
+                        child.on('exit', code => console.log(`🏁 [Dashboard Exec] ${label} finished with exit code ${code}`));
+                    };
 
                     if (targetCampaign) {
                         const isMultiDevice = msg.includes('3 device') || msg.includes('multi') || msg.includes('all device');
 
                         if (isMultiDevice) {
                             ['desktop', 'mobile', 'tablet'].forEach(v => {
-                                exec(`node run-master.js --campaign "${targetCampaign.id}" --viewport "${v}"`, { cwd: PROJECT_ROOT, env });
+                                runBg(`${nodeBin} run-master.js --campaign "${targetCampaign.id}" --viewport "${v}" ${modeFlag}`, `${targetCampaign.id}:${v}`);
                             });
                         } else {
                             const viewport = msg.includes('mobile') ? 'mobile' : msg.includes('tablet') ? 'tablet' : 'desktop';
-                            exec(`node run-master.js --campaign "${targetCampaign.id}" --viewport "${viewport}"`, { cwd: PROJECT_ROOT, env });
+                            runBg(`${nodeBin} run-master.js --campaign "${targetCampaign.id}" --viewport "${viewport}" ${modeFlag}`, `${targetCampaign.id}:${viewport}`);
                         }
                     } else if (msg.includes('all') || msg.includes('everything') || msg.includes('full')) {
-                        exec(`node scheduler.js --once`, { cwd: PROJECT_ROOT, env });
+                        runBg(`${nodeBin} scheduler.js --once ${modeFlag}`, 'scheduler:all');
                     }
                 }
 

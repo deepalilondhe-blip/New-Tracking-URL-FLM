@@ -268,23 +268,27 @@ class AIAgent {
 
         // 1. HARDCODED ACTION COMMANDS (Only intercept explicit "run ..." commands)
         if (msg.startsWith('run ')) {
-            const campaigns = this.loadCampaigns();
+            const campaigns = this.loadCampaigns().filter(c => !c.disabled);
+            const sortedCampaigns = [...campaigns].sort((a, b) =>
+                Math.max(b.name.length, b.id.length) - Math.max(a.name.length, a.id.length)
+            );
             let targetCampaign = null;
-            for (const c of campaigns) {
-                if (msg.includes(c.id.toLowerCase()) || msg.includes(c.name.toLowerCase().split(' ')[0].toLowerCase())) {
+            for (const c of sortedCampaigns) {
+                if (msg.includes(c.id.toLowerCase()) || msg.includes(c.name.toLowerCase())) {
                     targetCampaign = c;
                     break;
                 }
             }
-            const mode = (msg.includes('headed') || msg.includes('visible')) ? 'Headed (Visible)' : 'Headless (Silent)';
+            const isHeaded = !msg.includes('headless');
+            const mode = isHeaded ? 'Headed (Visible Browser)' : 'Headless (Silent)';
             const viewport = msg.includes('mobile') ? 'mobile' : msg.includes('tablet') ? 'tablet' : 'desktop';
 
             if (targetCampaign) {
-                return `🚀 **Launching ${targetCampaign.name}!**\n\n- **Mode:** ${mode}\n- **Viewport:** ${viewport.toUpperCase()}\n- **Target Sheet:** ${targetCampaign.sheet}\n- **URL:** ${targetCampaign.url}\n\nI'm executing the run now. You'll see results appear in the Google Sheet and in the execution logs shortly!`;
+                return `🚀 **Launching ${targetCampaign.name}!**\n\n- **Mode:** ${mode}\n- **Viewport:** ${viewport.toUpperCase()}\n- **Target Sheet:** ${targetCampaign.sheet}\n- **URL:** ${targetCampaign.url}\n\nChromium is opening now — once completed, the verified Lead ID will be appended to Google Sheet tab **${targetCampaign.sheet}**!`;
             }
 
             if (msg.includes('all') || msg.includes('everything') || msg.includes('full')) {
-                return `🚀 **Launching Full Suite Execution!**\n\nThis will run all **${campaigns.length} active campaigns sequentially** in ${mode} mode (with automatic 35s Attempt 2 fallback retry for any failed URL, followed by batch Google Sheets append and email report).`;
+                return `🚀 **Launching Full Suite Execution!**\n\nThis will run all **${campaigns.length} active campaigns sequentially** in **${mode}** mode (with automatic 35s Attempt 2 fallback retry for any failed URL, followed by batch Google Sheets append and email report).`;
             }
         }
 
