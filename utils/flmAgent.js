@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const liveSheetSync = require('./liveSheetSync');
+const { parseRunDeviceProfile } = require('./deviceParser');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 /**
@@ -279,12 +280,14 @@ class AIAgent {
                     break;
                 }
             }
-            const isHeaded = !msg.includes('headless');
-            const mode = isHeaded ? 'Headed (Visible Browser)' : 'Headless (Silent)';
-            const viewport = msg.includes('mobile') ? 'mobile' : msg.includes('tablet') ? 'tablet' : 'desktop';
+            const profile = parseRunDeviceProfile(prompt);
+            const mode = profile.isHeaded ? 'Headed (Visible Real-Device Frame)' : 'Headless (Silent)';
 
             if (targetCampaign) {
-                return `🚀 **Launching ${targetCampaign.name}!**\n\n- **Mode:** ${mode}\n- **Viewport:** ${viewport.toUpperCase()}\n- **Target Sheet:** ${targetCampaign.sheet}\n- **URL:** ${targetCampaign.url}\n\nChromium is opening now — once completed, the verified Lead ID will be appended to Google Sheet tab **${targetCampaign.sheet}**!`;
+                const deviceLine = profile.isMultiDevice
+                    ? '3 Devices (Mac Desktop + iPhone 17 Pro + iPad Pro 11)'
+                    : profile.deviceDesc;
+                return `🚀 **Launching ${targetCampaign.name}!**\n\n- **Mode:** ${mode}\n- **Device Profile:** ${deviceLine}\n- **Viewport:** ${profile.viewport.toUpperCase()}\n- **Target Sheet:** ${targetCampaign.sheet}\n- **URL:** ${targetCampaign.url}\n\nEmulated browser window is opening now — once completed, I will automatically post the Lead ID, API status, Sheet row, and Thank You URL right here!`;
             }
 
             if (msg.includes('all') || msg.includes('everything') || msg.includes('full')) {

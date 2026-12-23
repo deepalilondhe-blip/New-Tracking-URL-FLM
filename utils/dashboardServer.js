@@ -5,6 +5,7 @@ const url = require('url');
 const os = require('os');
 const { exec } = require('child_process');
 const liveSheetSync = require('./liveSheetSync');
+const { parseRunDeviceProfile } = require('./deviceParser');
 require('dotenv').config();
 
 const PORT = process.env.DASHBOARD_PORT || 3000;
@@ -45,7 +46,7 @@ function saveHistory(msg) {
 /**
  * Parse stdout/stderr of a finished run-master.js or scheduler.js run into a clean chat report
  */
-function buildExecutionCompletionReport(stdout, stderr, exitCode, durationSec, targetCampaign, viewport, isBatch = false) {
+function buildExecutionCompletionReport(stdout, stderr, exitCode, durationSec, targetCampaign, viewport, isBatch = false, deviceProfile = null) {
     const cleanOut = (stdout || '').replace(/\x1B\[[0-9;]*[a-zA-Z]/g, '');
     const cleanErr = (stderr || '').replace(/\x1B\[[0-9;]*[a-zA-Z]/g, '');
     const combined = `${cleanOut}\n${cleanErr}`;
@@ -107,7 +108,7 @@ function buildExecutionCompletionReport(stdout, stderr, exitCode, durationSec, t
 
         let msg = `✅ **Execution Completed: ${targetCampaign?.name || 'Campaign'}** (\`${domain}\`)\n\n`;
         msg += `- **Result:** PASS\n`;
-        msg += `- **Viewport:** ${String(viewport || 'desktop').toUpperCase()}\n`;
+        msg += `- **Device:** ${deviceProfile ? deviceProfile.deviceDesc : String(viewport || 'desktop').toUpperCase()}\n`;
         msg += `- **Lead ID:** \`${leadId}\`\n`;
         if (dbidMatch) msg += `- **DBID:** \`${dbidMatch[1]}\`\n`;
         if (stateMatch) msg += `- **State:** ${stateMatch[1]}\n`;
@@ -125,7 +126,7 @@ function buildExecutionCompletionReport(stdout, stderr, exitCode, durationSec, t
 
     let msg = `❌ **Execution Failed: ${targetCampaign?.name || 'Campaign'}** (\`${domain}\`)\n\n`;
     msg += `- **Result:** FAIL\n`;
-    msg += `- **Viewport:** ${String(viewport || 'desktop').toUpperCase()}\n`;
+    msg += `- **Device:** ${deviceProfile ? deviceProfile.deviceDesc : String(viewport || 'desktop').toUpperCase()}\n`;
     msg += `- **Lead ID:** \`${leadId}\`\n`;
     msg += `- **Reason:** ${reason}\n`;
     msg += `- **Duration:** \`${durationSec}s\``;
@@ -526,22 +527,24 @@ const server = http.createServer(async (req, res) => {
                         }
                     }
 
-                    const isHeaded = !msg.includes('headless');
-                    const modeFlag = isHeaded ? '--headed' : '--headless';
+                    const profile = parseRunDeviceProfile(prompt);
+                    const modeFlag = profile.isHeaded ? '--headed' : '--headless';
                     const nodeBin = `"${process.execPath}"`;
-                    const env = {
-                        ...process.env,
-                        HEADLESS: isHeaded ? 'false' : 'true',
-                        DISPLAY: process.env.DISPLAY || ':0'
-                    };
 
-                    const runBg = (cmd, label, campaignObj, viewportName, isBatch = false) => {
+                    const runBg = (cmd, label, campaignObj, viewportName, isBatch = false, customProfile = profile) => {
                         launchedJob = true;
                         activeRunsCount++;
                         const startTime = Date.now();
                         let outBuf = '';
                         let errBuf = '';
-                        console.log(`🚀 [Dashboard Exec] Launching (${label}): ${cmd}`);
+                        const env = {
+                            ...process.env,
+                            HEADLESS: customProfile.isHeaded ? 'false' : 'true',
+                            DISPLAY: process.env.DISPLAY || ':0',
+                            PROCESS_LABEL: customProfile.label,
+                            PROCESS_BROWSER: customProfile.requestedBrowser
+                        };
+                        console.log(`🚀 [Dashboard Exec] Launching (${label} | ${customProfile.deviceDesc}): ${cmd}`);
 
                         const child = exec(cmd, { cwd: PROJECT_ROOT, env, maxBuffer: 15 * 1024 * 1024 });
                         child.stdout?.on('data', d => {
@@ -559,7 +562,7 @@ const server = http.createServer(async (req, res) => {
                             liveSheetSync.clearCache();
 
                             const summaryMsg = buildExecutionCompletionReport(
-                                outBuf, errBuf, code, durationSec, campaignObj, viewportName, isBatch
+                                outBuf, errBuf, code, durationSec, campaignObj, viewportName, isBatch, customProfile
                             );
                             saveHistory({
                                 role: 'agent',
@@ -570,18 +573,20 @@ const server = http.createServer(async (req, res) => {
                     };
 
                     if (targetCampaign) {
-                        const isMultiDevice = msg.includes('3 device') || msg.includes('multi') || msg.includes('all device');
-
-                        if (isMultiDevice) {
-                            ['desktop', 'mobile', 'tablet'].forEach(v => {
-                                runBg(`${nodeBin} run-master.js --campaign "${targetCampaign.id}" --viewport "${v}" ${modeFlag}`, `${targetCampaign.id}:${v}`, targetCampaign, v, false);
+                        if (profile.isMultiDevice) {
+                            const multiProfiles = [
+                                { ...profile, viewport: 'desktop', label: 'Mac - Device', deviceDesc: 'Mac Desktop (1440×900, macOS)' },
+                                { ...profile, viewport: 'mobile', label: 'iPhone 17 Pro', deviceDesc: 'iPhone 17 Pro (430×932, iOS 18 Touch)' },
+                                { ...profile, viewport: 'tablet', label: 'iPad Pro 11', deviceDesc: 'iPad Pro 11 Tablet (834×1194, iPadOS Touch)' }
+                            ];
+                            multiProfiles.forEach(p => {
+                                runBg(`${nodeBin} run-master.js --campaign "${targetCampaign.id}" --viewport "${p.viewport}" ${modeFlag}`, `${targetCampaign.id}:${p.viewport}`, targetCampaign, p.viewport, false, p);
                             });
                         } else {
-                            const viewport = msg.includes('mobile') ? 'mobile' : msg.includes('tablet') ? 'tablet' : 'desktop';
-                            runBg(`${nodeBin} run-master.js --campaign "${targetCampaign.id}" --viewport "${viewport}" ${modeFlag}`, `${targetCampaign.id}:${viewport}`, targetCampaign, viewport, false);
+                            runBg(`${nodeBin} run-master.js --campaign "${targetCampaign.id}" --viewport "${profile.viewport}" ${modeFlag}`, `${targetCampaign.id}:${profile.viewport}`, targetCampaign, profile.viewport, false, profile);
                         }
                     } else if (msg.includes('all') || msg.includes('everything') || msg.includes('full')) {
-                        runBg(`${nodeBin} scheduler.js --once ${modeFlag}`, 'scheduler:all', null, 'desktop', true);
+                        runBg(`${nodeBin} scheduler.js --once ${modeFlag}`, 'scheduler:all', null, 'desktop', true, profile);
                     }
                 }
 

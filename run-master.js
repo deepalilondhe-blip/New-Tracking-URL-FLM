@@ -246,7 +246,20 @@ if (viewportArg === 'api') {
     else if (isHeadedArg || process.env.HEADLESS === 'false') isHeadless = false;
     else if (isHeadlessArg || process.env.HEADLESS === 'true') isHeadless = true;
 
-    const browserType = process.env.PROCESS_BROWSER || 'chromium';
+    let browserType = process.env.PROCESS_BROWSER || 'chromium';
+    const pwCore = require('playwright');
+    // Safely fall back to chromium if requested engine binary (e.g. webkit/firefox) is not installed on this host
+    if (browserType !== 'chromium') {
+      try {
+        const exePath = pwCore[browserType]?.executablePath?.();
+        if (!exePath || !fs.existsSync(exePath)) {
+          console.warn(`⚠️ Browser engine "${browserType}" is not installed on this machine. Emulating device profile cleanly on Chromium.`);
+          browserType = 'chromium';
+        }
+      } catch (e) {
+        browserType = 'chromium';
+      }
+    }
     const browserEngine = require('playwright-extra')[browserType];
     
     if (!browserEngine) {
@@ -307,8 +320,19 @@ if (viewportArg === 'api') {
         console.log(`📋 Emulated Device Profile: MOBILE (iPhone 17 Pro Mode) - [${label}]`);
       }
     } else {
-      contextOptions.viewport = { width: 1280, height: 800 };
-      console.log(`💻 Emulated Device Profile: DESKTOP - [${label}]`);
+      const isMacLabel = /mac/i.test(label);
+      const isWinLabel = /win/i.test(label);
+      contextOptions.viewport = isMacLabel
+        ? { width: 1440, height: 900 }
+        : isWinLabel
+          ? { width: 1366, height: 768 }
+          : { width: 1280, height: 800 };
+      if (isMacLabel) {
+        contextOptions.userAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+      } else if (isWinLabel) {
+        contextOptions.userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+      }
+      console.log(`💻 Emulated Device Profile: DESKTOP - [${label}] (${contextOptions.viewport.width}x${contextOptions.viewport.height})`);
     }
 
     let attempts = 0;
@@ -349,23 +373,38 @@ if (viewportArg === 'api') {
       }
 
       try {
-        // Stealth launch args for headless mode — bypasses anti-bot fingerprint detection.
-        // Applied only in headless mode; headed mode runs without these args.
-        const headlessStealthArgs = isHeadless ? [
-          '--disable-blink-features=AutomationControlled',
-          '--disable-web-security',
-          '--no-sandbox',
-          '--disable-setuid-sandbox',
-          '--window-size=1920,1080',
-          '--disable-dev-shm-usage',
-          '--disable-infobars',
-          '--disable-features=IsolateOrigins,site-per-process'
-        ] : [];
+        // Stealth launch args for headless mode; in headed mode, size the real OS browser window
+        // to match the emulated device (iPhone / Android / iPad / Mac) so it looks & behaves like a real device.
+        let launchArgs = [];
+        if (isHeadless) {
+          launchArgs = [
+            '--disable-blink-features=AutomationControlled',
+            '--disable-web-security',
+            '--no-sandbox',
+            '--disable-setuid-sandbox',
+            '--window-size=1920,1080',
+            '--disable-dev-shm-usage',
+            '--disable-infobars',
+            '--disable-features=IsolateOrigins,site-per-process'
+          ];
+        } else if (browserType === 'chromium') {
+          if (viewportArg === 'mobile') {
+            const winW = (contextOptions.viewport?.width || 430) + 16;
+            const winH = Math.min((contextOptions.viewport?.height || 932) + 88, 980);
+            launchArgs = [`--window-size=${winW},${winH}`, '--window-position=80,30'];
+          } else if (viewportArg === 'tablet') {
+            launchArgs = ['--window-size=860,960', '--window-position=80,30'];
+          } else {
+            const winW = contextOptions.viewport?.width || 1280;
+            const winH = Math.min((contextOptions.viewport?.height || 800) + 88, 980);
+            launchArgs = [`--window-size=${winW},${winH}`];
+          }
+        }
 
         browser = await browserEngine.launch({
           headless: isHeadless,
           slowMo: isHeadless ? 0 : 2000,
-          args: headlessStealthArgs
+          args: launchArgs
         });
         context = await browser.newContext(contextOptions);
 
