@@ -4,6 +4,7 @@ const path = require('path');
 const url = require('url');
 const os = require('os');
 const { exec } = require('child_process');
+const liveSheetSync = require('./liveSheetSync');
 require('dotenv').config();
 
 const PORT = process.env.DASHBOARD_PORT || 3000;
@@ -110,36 +111,76 @@ function readCleanLogFile(filePath, maxBytes = 256 * 1024) {
 }
 
 /**
- * Load real-time stats for the dashboard (deduplicated by campaignId)
+ * Unified data provider: compares local logs/daily-results.json with Live Google Sheets
+ * (where the Linux server appends every 9 AM & 7 PM IST cron run). Automatically uses
+ * whichever has the newest date so http://localhost:3000 ALWAYS reflects live server runs!
  */
-function getStats() {
+async function getUnifiedSnapshot(forceRefresh = false) {
     let campaigns = [];
-    let dailyResults = { date: 'N/A', runs: [], emailSent: false };
+    let localDaily = { date: '', runs: [], emailSent: false };
     let schedulerState = { completed: [] };
 
     try { campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8')).filter(c => !c.disabled); } catch (e) {}
-    try { dailyResults = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'logs', 'daily-results.json'), 'utf8')); } catch (e) {}
+    try { localDaily = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'logs', 'daily-results.json'), 'utf8')); } catch (e) {}
     try { schedulerState = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'scheduler-state.json'), 'utf8')); } catch (e) {}
 
-    const uniqueMap = new Map();
-    (dailyResults.runs || []).forEach(r => uniqueMap.set(r.campaignId, r));
-    const latestRuns = Array.from(uniqueMap.values());
+    let sheetReport = null;
+    try {
+        sheetReport = await liveSheetSync.getReportForDate(null, forceRefresh);
+    } catch (e) {
+        console.warn('⚠️ Live Google Sheet sync skipped (using local logs):', e.message);
+    }
 
-    const passed = latestRuns.filter(r => r.success).length;
-    const failed = latestRuns.filter(r => !r.success).length;
-    const total = latestRuns.length;
+    const localDate = localDaily.date || '';
+    const sheetDate = (sheetReport && sheetReport.date && sheetReport.date !== 'N/A') ? sheetReport.date : '';
+
+    // Prefer Live Google Sheets whenever it has newer data than local daily-results.json
+    if (sheetReport && sheetDate && (!localDate || sheetDate > localDate)) {
+        return {
+            source: 'LIVE SERVER (SHEETS)',
+            date: sheetDate,
+            campaigns,
+            runs: sheetReport.runs,
+            emailSent: true,
+            schedulerState,
+            recentDates: sheetReport.recentDates || []
+        };
+    }
+
+    // Otherwise use local daily-results.json (deduplicated per campaign)
+    const uniqueMap = new Map();
+    (localDaily.runs || []).forEach(r => uniqueMap.set(r.campaignId, r));
+    return {
+        source: os.hostname(),
+        date: localDate || 'N/A',
+        campaigns,
+        runs: Array.from(uniqueMap.values()),
+        emailSent: !!localDaily.emailSent,
+        schedulerState,
+        recentDates: (sheetReport && sheetReport.recentDates) || []
+    };
+}
+
+/**
+ * Load real-time stats for the dashboard (deduplicated by campaignId)
+ */
+async function getStats(forceRefresh = false) {
+    const snap = await getUnifiedSnapshot(forceRefresh);
+    const passed = snap.runs.filter(r => r.success).length;
+    const failed = snap.runs.filter(r => !r.success).length;
+    const total = snap.runs.length;
     const rate = total > 0 ? ((passed / total) * 100).toFixed(1) : '100.0';
 
     return {
-        totalCampaigns: campaigns.length,
+        totalCampaigns: snap.campaigns.length,
         todayRuns: total,
         successRate: rate,
         passed,
         failed,
-        date: dailyResults.date,
-        host: os.hostname(),
-        emailSent: dailyResults.emailSent,
-        completedState: schedulerState.completed.length,
+        date: snap.date,
+        host: snap.source,
+        emailSent: snap.emailSent,
+        completedState: (snap.schedulerState.completed || []).length,
         systemStatus: 'ONLINE'
     };
 }
@@ -147,19 +188,13 @@ function getStats() {
 /**
  * Get campaign statuses
  */
-function getCampaignStatuses() {
-    let campaigns = [];
-    let dailyResults = { date: 'N/A', runs: [] };
-    let schedulerState = { completed: [] };
+async function getCampaignStatuses(forceRefresh = false) {
+    const snap = await getUnifiedSnapshot(forceRefresh);
+    const runMap = new Map(snap.runs.map(r => [r.campaignId, r]));
 
-    try { campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8')).filter(c => !c.disabled); } catch (e) {}
-    try { dailyResults = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'logs', 'daily-results.json'), 'utf8')); } catch (e) {}
-    try { schedulerState = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'scheduler-state.json'), 'utf8')); } catch (e) {}
-
-    return campaigns.map(c => {
-        const runs = (dailyResults.runs || []).filter(r => r.campaignId === c.id);
-        const lastRun = runs.length > 0 ? runs[runs.length - 1] : null;
-        const completedEnvs = schedulerState.completed.filter(s => s.startsWith(c.id + ':'));
+    return snap.campaigns.map(c => {
+        const lastRun = runMap.get(c.id) || null;
+        const completedEnvs = (snap.schedulerState.completed || []).filter(s => s.startsWith(c.id + ':'));
         let domain = c.url || 'N/A';
         try { domain = new URL(c.url).hostname; } catch (e) {}
 
@@ -169,11 +204,12 @@ function getCampaignStatuses() {
             sheet: c.sheet,
             url: c.url,
             domain,
-            date: dailyResults.date || 'N/A',
-            todayRuns: runs.length,
+            date: snap.date || 'N/A',
+            todayRuns: lastRun ? (lastRun.runsOnDate || 1) : 0,
             passed: lastRun && lastRun.success ? 1 : 0,
             failed: lastRun && !lastRun.success ? 1 : 0,
             leadId: lastRun ? (lastRun.leadId || '—') : '—',
+            dbid: lastRun ? (lastRun.dbid || '') : '',
             apiStatus: lastRun ? (lastRun.apiStatus || (lastRun.success ? '200 OK' : '500 Server Error')) : 'PENDING',
             duration: lastRun ? (lastRun.duration || '—') : '—',
             error: lastRun && !lastRun.success ? (lastRun.error || 'Execution Failed') : '',
@@ -189,61 +225,54 @@ function getCampaignStatuses() {
 /**
  * Get recent clean execution logs (structured live daily summary + live current scheduler log)
  */
-function getRecentLogs(filter = 'all', maxLines = 150) {
+async function getRecentLogs(filter = 'all', maxLines = 150) {
     const output = [];
+    const snap = await getUnifiedSnapshot(false);
+    const nameMap = new Map(snap.campaigns.map(c => [c.id, c]));
+    const dailyDateStr = snap.date || 'N/A';
+    const latestRuns = snap.runs || [];
+    const dailyTotal = latestRuns.length;
+
     let dailyMtimeMs = 0;
-    let dailyDateStr = 'N/A';
-    let dailyTotal = 0;
-    let dailyFailed = 0;
-
-    // 1. Clean structured live execution table from logs/daily-results.json
     try {
-        const campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8'));
-        const nameMap = new Map(campaigns.map(c => [c.id, c]));
-        const dailyPath = path.join(PROJECT_ROOT, 'logs', 'daily-results.json');
-        dailyMtimeMs = fs.statSync(dailyPath).mtimeMs;
-        const daily = JSON.parse(fs.readFileSync(dailyPath, 'utf8'));
-        dailyDateStr = daily.date || 'N/A';
-
-        const uniqueMap = new Map();
-        (daily.runs || []).forEach(r => uniqueMap.set(r.campaignId, r));
-        const latestRuns = Array.from(uniqueMap.values());
-
-        if (latestRuns.length > 0) {
-            const passed = latestRuns.filter(r => r.success).length;
-            const failed = latestRuns.length - passed;
-            dailyTotal = latestRuns.length;
-            dailyFailed = failed;
-
-            if (filter !== 'errors') {
-                output.push(`====================================================================================================`);
-                output.push(`📊 FLM EXECUTION LOG — ${dailyDateStr} | Host: ${os.hostname()} | Passed: ${passed}/${latestRuns.length} | Failed: ${failed} | Email: ${daily.emailSent ? 'Sent' : 'Pending'}`);
-                output.push(`====================================================================================================`);
-                output.push(`${'TIME'.padEnd(13)} | ${'STATUS'.padEnd(8)} | ${'CAMPAIGN'.padEnd(10)} | ${'DOMAIN'.padEnd(30)} | ${'LEAD ID'.padEnd(10)} | ${'API STATUS'.padEnd(12)} | DURATION`);
-                output.push(`----------------------------------------------------------------------------------------------------`);
-            }
-
-            for (const r of latestRuns) {
-                if (filter === 'errors' && r.success) continue;
-                const cfg = nameMap.get(r.campaignId);
-                const name = (cfg ? cfg.name : r.campaignId.toUpperCase()).slice(0, 10);
-                let domain = cfg?.url || 'N/A';
-                try { domain = new URL(domain).hostname; } catch (e) {}
-                domain = domain.slice(0, 30);
-
-                // If retried, show Attempt 1 row first for complete trace visibility
-                if (r.firstAttempt && filter !== 'errors') {
-                    const fa = r.firstAttempt;
-                    output.push(`${String(fa.timestamp || r.timestamp || 'N/A').padEnd(13)} | ❌ FAIL  | ${name.padEnd(10)} | ${domain.padEnd(30)} | ${String(fa.leadId || '—').padEnd(10)} | ${String(fa.apiStatus || '504 Timeout').slice(0, 12).padEnd(12)} | ${fa.duration || '—'} [Attempt 1]`);
-                }
-
-                const statusCell = r.success ? '✅ PASS ' : '❌ FAIL ';
-                const attemptTag = r.wasRetried ? ' [Attempt 2]' : '';
-                const errPart = !r.success && r.error ? ` | Reason: ${r.error}` : '';
-                output.push(`${String(r.timestamp || 'N/A').padEnd(13)} | ${statusCell} | ${name.padEnd(10)} | ${domain.padEnd(30)} | ${String(r.leadId || '—').padEnd(10)} | ${String(r.apiStatus || '200 OK').slice(0, 12).padEnd(12)} | ${r.duration || '—'}${attemptTag}${errPart}`);
-            }
-        }
+        dailyMtimeMs = fs.statSync(path.join(PROJECT_ROOT, 'logs', 'daily-results.json')).mtimeMs;
     } catch (e) {}
+
+    // 1. Clean structured live execution table
+    if (latestRuns.length > 0) {
+        const passed = latestRuns.filter(r => r.success).length;
+        const failed = latestRuns.length - passed;
+
+        if (filter !== 'errors') {
+            output.push(`====================================================================================================`);
+            output.push(`📊 FLM EXECUTION LOG — ${dailyDateStr} | Source: ${snap.source} | Passed: ${passed}/${latestRuns.length} | Failed: ${failed}`);
+            output.push(`====================================================================================================`);
+            output.push(`${'TIME'.padEnd(13)} | ${'STATUS'.padEnd(8)} | ${'CAMPAIGN'.padEnd(10)} | ${'DOMAIN'.padEnd(30)} | ${'LEAD ID'.padEnd(10)} | ${'API STATUS'.padEnd(12)} | DETAIL`);
+            output.push(`----------------------------------------------------------------------------------------------------`);
+        }
+
+        for (const r of latestRuns) {
+            if (filter === 'errors' && r.success) continue;
+            const cfg = nameMap.get(r.campaignId);
+            const name = (cfg ? cfg.name : (r.name || r.campaignId.toUpperCase())).slice(0, 10);
+            let domain = r.domain || cfg?.url || 'N/A';
+            try { if (domain.startsWith('http')) domain = new URL(domain).hostname; } catch (e) {}
+            domain = domain.slice(0, 30);
+
+            if (r.firstAttempt && filter !== 'errors') {
+                const fa = r.firstAttempt;
+                output.push(`${String(fa.timestamp || r.timestamp || 'N/A').padEnd(13)} | ❌ FAIL  | ${name.padEnd(10)} | ${domain.padEnd(30)} | ${String(fa.leadId || '—').padEnd(10)} | ${String(fa.apiStatus || '504 Timeout').slice(0, 12).padEnd(12)} | ${fa.duration || '—'} [Attempt 1]`);
+            }
+
+            const statusCell = r.success ? '✅ PASS ' : '❌ FAIL ';
+            const attemptTag = r.wasRetried ? ' [Attempt 2]' : '';
+            const extraDetail = r.source === 'google_sheets'
+                ? (r.dbid ? `DBID: ${r.dbid} | State: ${r.state || '-'}` : `State: ${r.state || '-'} | Debt: ${r.cakeIncome || '-'}`)
+                : (r.duration || '—');
+            const errPart = !r.success && r.error ? ` | Reason: ${r.error}` : '';
+            output.push(`${String(r.timestamp || 'N/A').padEnd(13)} | ${statusCell} | ${name.padEnd(10)} | ${domain.padEnd(30)} | ${String(r.leadId || '—').padEnd(10)} | ${String(r.apiStatus || '200 OK').slice(0, 12).padEnd(12)} | ${extraDetail}${attemptTag}${errPart}`);
+        }
+    }
 
     // 2. Append clean lines ONLY from live Linux cron log (scheduler-cron.log) or a log file from the same/newer day
     try {
@@ -255,7 +284,6 @@ function getRecentLogs(filter = 'all', maxLines = 150) {
             if (fs.existsSync(cronLogPath)) {
                 targetFile = { name: 'scheduler-cron.log', full: cronLogPath, mtime: fs.statSync(cronLogPath).mtimeMs };
             } else {
-                // Only pick a timestamped scheduler log if it is from the same day or newer than daily-results.json
                 const cutoffMs = dailyMtimeMs > 0 ? (dailyMtimeMs - 24 * 60 * 60 * 1000) : 0;
                 const files = fs.readdirSync(logDir)
                     .filter(f => f.endsWith('.log'))
@@ -276,7 +304,6 @@ function getRecentLogs(filter = 'all', maxLines = 150) {
                 if (filter === 'errors') {
                     lines = lines.filter(l => l.includes('❌') || l.includes('FAIL') || l.includes('Error') || l.includes('⚠️'));
                 } else {
-                    // Keep meaningful operational & milestone lines so server cron log stays crisp
                     const milestoneRegex = /(STARTING|RUNNING:|COMPLETED:|PASS|FAIL|Error|BATCH COMPLETED|Batch Google Sheet|Appending|Row appended|Dispatching|emailed|Email subject|Attempt|Retrying|Lead ID:|Total Runners|Succeeded:|Failed:|⚠️|❌|🎉|📊|🕕)/i;
                     const milestones = lines.filter(l => milestoneRegex.test(l));
                     if (milestones.length > 0) lines = milestones;
@@ -305,7 +332,7 @@ function getRecentLogs(filter = 'all', maxLines = 150) {
 // ================================================================
 // HTTP SERVER
 // ================================================================
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
     const parsedUrl = url.parse(req.url, true);
 
     // CORS headers
@@ -328,23 +355,28 @@ const server = http.createServer((req, res) => {
 
     // ===== API: GET STATS =====
     if (req.method === 'GET' && parsedUrl.pathname === '/api/stats') {
+        const force = parsedUrl.query.refresh === '1';
+        const stats = await getStats(force);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(getStats()));
+        res.end(JSON.stringify(stats));
         return;
     }
 
     // ===== API: GET CAMPAIGNS =====
     if (req.method === 'GET' && parsedUrl.pathname === '/api/campaigns') {
+        const force = parsedUrl.query.refresh === '1';
+        const list = await getCampaignStatuses(force);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(getCampaignStatuses()));
+        res.end(JSON.stringify(list));
         return;
     }
 
     // ===== API: GET LOGS =====
     if (req.method === 'GET' && parsedUrl.pathname === '/api/logs') {
         const filter = parsedUrl.query.filter || 'all';
+        const logs = await getRecentLogs(filter);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ logs: getRecentLogs(filter) }));
+        res.end(JSON.stringify({ logs }));
         return;
     }
 

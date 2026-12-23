@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const liveSheetSync = require('./liveSheetSync');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 /**
@@ -295,12 +296,38 @@ class AIAgent {
                 const genAI = new GoogleGenerativeAI(apiKey);
                 const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
 
-                // Construct Deep Live Project Context
+                // Construct Deep Live Project Context (Real-Time Google Sheets Sync + Local Logs)
+                const todayIso = new Date().toISOString().split('T')[0];
+                const requestedDate = liveSheetSync.extractRequestedDate(prompt);
                 const daily = this.loadDailyResults();
                 const campaigns = this.loadCampaigns().filter(c => !c.disabled);
                 const envCfg = this.loadEnvConfig();
+
+                // Fetch live server data directly from Master Google Sheet (27 tabs)
+                let liveReport = null;
+                let requestedReport = null;
+                try {
+                    liveReport = await liveSheetSync.getReportForDate(null, false);
+                    if (requestedDate && requestedDate !== liveReport.date) {
+                        requestedReport = await liveSheetSync.getReportForDate(requestedDate, false);
+                    } else if (requestedDate) {
+                        requestedReport = liveReport;
+                    }
+                } catch (e) {
+                    console.warn('⚠️ FLM Agent live sheet sync unavailable:', e.message);
+                }
+
+                // Choose the freshest active snapshot (Live Server Google Sheets vs Local daily-results.json)
+                const useLiveSheet = liveReport && liveReport.date && liveReport.date !== 'N/A' && (!daily.date || liveReport.date > daily.date);
+                const activeDate = useLiveSheet ? liveReport.date : (daily.date || 'N/A');
+                const activeSource = useLiveSheet ? 'LIVE SERVER DATA (Synced from Master Google Sheet)' : 'Local Machine Logs';
+
                 const uniqueMap = new Map();
-                (daily.runs || []).forEach(r => uniqueMap.set(r.campaignId, r));
+                if (useLiveSheet) {
+                    (liveReport.runs || []).forEach(r => uniqueMap.set(r.campaignId, r));
+                } else {
+                    (daily.runs || []).forEach(r => uniqueMap.set(r.campaignId, r));
+                }
                 const latestRuns = Array.from(uniqueMap.values());
                 const passed = latestRuns.filter(r => r.success).length;
                 const failed = latestRuns.filter(r => !r.success).length;
@@ -308,11 +335,27 @@ class AIAgent {
                 const processDoc = this.loadProcessDocContext();
                 const codeSnippets = this.loadRelevantCodeSnippets(prompt);
 
-                const campaignSummaryLines = campaigns.map(c => {
-                    const r = uniqueMap.get(c.id);
-                    if (!r) return `- ${c.name} (id: ${c.id}, sheet: ${c.sheet}, url: ${c.url}, state: ${c.state || 'N/A'}, skipSecondApi: ${!!c.skipSecondApi}): NOT RUN YET`;
-                    return `- ${c.name} (id: ${c.id}, sheet: ${c.sheet}, url: ${c.url}): ${r.success ? 'PASS' : 'FAIL'} | LeadID: ${r.leadId || '—'} | API: ${r.apiStatus || 'N/A'} | Time: ${r.duration || '—'}${r.wasRetried ? ' [Retried Attempt 2]' : ''}${r.error ? ' | Error: ' + r.error : ''}`;
-                }).join('\n');
+                const formatRunsList = (runsArr) => {
+                    const map = new Map((runsArr || []).map(r => [r.campaignId, r]));
+                    return campaigns.map(c => {
+                        const r = map.get(c.id);
+                        if (!r) return `- ${c.name} (sheet: ${c.sheet}, url: ${c.url}): NO DATA`;
+                        if (r.source === 'google_sheets') {
+                            return `- ${c.name} (sheet: ${c.sheet}, domain: ${r.domain}): ${r.success ? 'PASS' : 'NO DATA/MISSING'} | LeadID: ${r.leadId || '—'} | Time: ${r.rawDateTime || r.timestamp || 'N/A'} | DBID: ${r.dbid || '—'} | State: ${r.state || '—'} | Debt/Income: ${r.cakeIncome || '—'} | CDB: ${r.cdbStatus || '—'}${r.runsOnDate > 1 ? ` | Runs on date: ${r.runsOnDate} (${r.allLeadIdsOnDate.join(', ')})` : ''}`;
+                        }
+                        return `- ${c.name} (sheet: ${c.sheet}, url: ${c.url}): ${r.success ? 'PASS' : 'FAIL'} | LeadID: ${r.leadId || '—'} | API: ${r.apiStatus || 'N/A'} | Time: ${r.duration || '—'}${r.wasRetried ? ' [Retried Attempt 2]' : ''}${r.error ? ' | Error: ' + r.error : ''}`;
+                    }).join('\n');
+                };
+
+                const campaignSummaryLines = formatRunsList(latestRuns);
+                const recentDatesSummary = (liveReport && liveReport.recentDates && liveReport.recentDates.length > 0)
+                    ? liveReport.recentDates.map(d => `- ${d.date}: ${d.passed}/${d.total} campaigns appended (${d.missing} missing)`).join('\n')
+                    : 'Not available';
+
+                let requestedDateBlock = '';
+                if (requestedReport) {
+                    requestedDateBlock = `\nSPECIFIC REQUESTED DATE REPORT (${requestedReport.date} — Live Google Sheets Server Data):\n- Summary: ${requestedReport.passed}/${requestedReport.totalCampaigns} Passed (${requestedReport.successRate}%), ${requestedReport.failed} Missing/No Data\n- Missing Campaigns: ${requestedReport.missingCampaigns.length > 0 ? requestedReport.missingCampaigns.join(', ') : 'None (All 27 active URLs verified!)'}\n${formatRunsList(requestedReport.runs)}\n`;
+                }
 
                 // Load chat history for conversation memory
                 let historyContext = "";
@@ -341,16 +384,21 @@ PERSONALITY & COMMUNICATION STYLE:
 - NEVER expose passwords, SMTP App Passwords, or API keys.
 
 LIVE SYSTEM SNAPSHOT:
-- Latest Logged Date: ${daily.date || 'N/A'}
+- Today's Current Date: ${todayIso}
+- Active Data Source: ${activeSource}
+- Latest Verified Execution Date: ${activeDate}
 - Total Active Campaigns: ${campaigns.length}
-- Latest Unique Campaign Results: ${passed} passed, ${failed} failed (out of ${latestRuns.length} executed)
+- Latest Unique Campaign Results (${activeDate}): ${passed} passed, ${failed} failed/missing (out of ${latestRuns.length})
 - Active SMTP Sender: FLM Automation <${envCfg.SMTP_USER || 'not configured'}>
 - Report Recipient (TO): ${envCfg.REPORT_EMAIL_RECIPIENT || 'deepali.londhe@magnetoitsolutions.com'}
 - CC Team Members (${ccList.length}): ${ccList.join(', ') || 'None'}
 - Master Google Sheet ID: ${envCfg.GOOGLE_SHEET_ID || 'N/A'}
 - 1st API Endpoint: ${envCfg.FIRST_API_BASE_URL || 'https://app.forwardleapmarketing.com/api/1/get.asmx/LeadInfo'}
 
-ALL 27 ACTIVE CAMPAIGNS & LATEST LIVE RESULTS:
+RECENT 10-DAY LIVE SERVER EXECUTION HISTORY (FROM GOOGLE SHEETS):
+${recentDatesSummary}
+${requestedDateBlock}
+ALL 27 ACTIVE CAMPAIGNS & LATEST LIVE RESULTS (${activeDate}):
 ${campaignSummaryLines}
 
 RECENT ERROR LOGS:
@@ -364,7 +412,7 @@ ${codeSnippets ? `RELEVANT LIVE SOURCE CODE CONTEXT:\n${codeSnippets}\n` : ''}
 ${historyContext}
 
 INSTRUCTIONS:
-Answer the user's request with 100% factual accuracy using the live data, process spec, knowledge base, and code context above. If the user asks about any campaign, URL, Lead ID, API, Google Sheet tab, email format, fallback retry, server cron, or recent fix, give the exact verified answer.`;
+Answer the user's request with 100% factual accuracy using the live server Google Sheets data, requested date report, process spec, knowledge base, and code context above. Note that server timestamps in Google Sheets are logged in UTC (e.g., 03:33 UTC = 09:03 AM IST morning cron run; 13:33 UTC = 07:03 PM IST evening cron run). If the user asks for a date report (like "Dec 23 report"), present the exact live 27-campaign summary and table from the live Google Sheets data above!`;
 
                 const contentParts = [
                     { text: systemPrompt },
