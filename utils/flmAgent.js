@@ -56,7 +56,7 @@ class AIAgent {
                 serverHost: 'qa-playwright@192.168.10.10 (bytes-magento)',
                 serverPath: '/var/www/qa-automation.bytestechnolab.net/appllication (~/appllication)',
                 gitBranch: 'feature/batch-sheet-append-after-all-urls',
-                cronSchedule: 'Runs automatically twice daily on Linux server cron: 9:00 AM IST (30 3 * * * UTC) and 7:00 PM IST (30 13 * * * UTC), completely independent of local laptops.',
+                cronSchedule: 'Runs automatically twice daily on Linux server cron: 9:00 AM IST (30 3 * * * UTC) and 7:00 PM IST (30 13 * * * UTC), plus Automated Monthly Executive Summary Report (HTML + styled .xlsx Excel attachment) on the last day of every month at 8:00 PM IST (30 14 * * * UTC via utils/monthlyReport.js --if-last-day), completely independent of local laptops.',
                 executionMode: 'Headless on Linux server (--once --headless); Headed locally (--once). Sequential 27 active campaigns on Mac - Device Chromium profile.',
                 cronLogFile: 'logs/scheduler/scheduler-cron.log',
                 stateFile: 'scheduler-state.json',
