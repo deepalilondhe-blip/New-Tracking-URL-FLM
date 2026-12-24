@@ -456,25 +456,25 @@ function resolveEmailRecipients(promptText) {
     }
 
     // 4. Exact, Phonetic, and Fuzzy (edit distance <= 1) matching against all FLM team members
+    // Prioritize exact/phonetic match per word so "Bhavick" matches ONLY Bhavik (not Bhavin!)
     const promptWords = (lower.match(/[a-z]{3,}/g) || []);
     const stopWords = new Set(['send', 'email', 'mail', 'today', 'report', 'make', 'professional', 'now', 'please', 'saying', 'about', 'that', 'with', 'from', 'this', 'have', 'been', 'status', 'update', 'team', 'forward', 'message', 'note', 'subject', 'passed', 'failed', 'urls', 'all', 'the', 'and', 'for']);
 
-    for (const member of dir) {
-        // Exact word match
-        const rxFirst = new RegExp(`\\b${member.firstName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-        if (rxFirst.test(lower)) {
-            matched.add(member.email);
+    for (const w of promptWords) {
+        if (stopWords.has(w) || w.length < 4) continue;
+        const wPhon = phoneticKey(w);
+        const exactOrPhon = dir.filter(m => m.firstName === w || phoneticKey(m.firstName) === wPhon);
+        if (exactOrPhon.length > 0) {
+            exactOrPhon.forEach(m => matched.add(m.email));
             continue;
         }
-        // Phonetic or fuzzy match on non-stop words (catches Apeksha -> Apexa, Dipali -> Deepali, Jyothi -> Jyoti, etc.)
-        const targetPhon = phoneticKey(member.firstName);
-        for (const w of promptWords) {
-            if (stopWords.has(w) || w.length < 4) continue;
-            const wPhon = phoneticKey(w);
-            if (wPhon === targetPhon || (wPhon.length >= 4 && targetPhon.length >= 4 && editDistance(wPhon, targetPhon) <= 1)) {
-                matched.add(member.email);
-                break;
-            }
+        // Only fall back to editDistance <= 1 when word is at least 5 chars and had no exact/phonetic match
+        if (wPhon.length >= 5) {
+            const fuzzy = dir.filter(m => {
+                const tPhon = phoneticKey(m.firstName);
+                return tPhon.length >= 5 && editDistance(wPhon, tPhon) <= 1;
+            });
+            if (fuzzy.length === 1) matched.add(fuzzy[0].email);
         }
     }
 
