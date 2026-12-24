@@ -55,11 +55,38 @@ function hashPassword(plainPassword) {
     return `scrypt$${salt}$${derived}`;
 }
 
+function verifyExistingHash(plainPassword, storedHash) {
+    if (!storedHash || !storedHash.startsWith('scrypt$')) return false;
+    const parts = storedHash.split('$');
+    if (parts.length !== 3) return false;
+    try {
+        const derived = crypto.scryptSync(String(plainPassword || ''), parts[1], 64);
+        const expected = Buffer.from(parts[2], 'hex');
+        if (derived.length !== expected.length) return false;
+        return crypto.timingSafeEqual(derived, expected);
+    } catch (e) {
+        return false;
+    }
+}
+
 (async () => {
     console.log('\n🔐 ======================================================');
-    console.log('🔐 FLM AGENT SECURITY — SET / UPDATE MASTER PASSWORD');
+    console.log('🔐 FLM AGENT SECURITY — PROTECTED PASSWORD MANAGER');
     console.log('🔐 (Input is hidden; only irreversible hash is saved)');
     console.log('🔐 ======================================================\n');
+
+    let envContent = fs.existsSync(ENV_PATH) ? fs.readFileSync(ENV_PATH, 'utf8') : '';
+    const existingMatch = envContent.match(/^AGENT_AUTH_HASH=(.+)$/m);
+
+    // Require current master password before allowing any reset/change!
+    if (existingMatch && existingMatch[1].trim().startsWith('scrypt$')) {
+        const currentPw = await askHidden('Enter CURRENT FLM Agent password to authorize change: ');
+        if (!verifyExistingHash(currentPw, existingMatch[1].trim())) {
+            console.error('❌ Incorrect current password! Password reset DENIED.');
+            process.exit(1);
+        }
+        console.log('✅ Current password verified.\n');
+    }
 
     const p1 = await askHidden('Enter new FLM Agent password (min 6 chars): ');
     if (!p1 || p1.length < 6) {
@@ -74,7 +101,6 @@ function hashPassword(plainPassword) {
     }
 
     const hash = hashPassword(p1);
-    let envContent = fs.existsSync(ENV_PATH) ? fs.readFileSync(ENV_PATH, 'utf8') : '';
 
     if (/^AGENT_AUTH_HASH=.*$/m.test(envContent)) {
         envContent = envContent.replace(/^AGENT_AUTH_HASH=.*$/m, `AGENT_AUTH_HASH=${hash}`);
