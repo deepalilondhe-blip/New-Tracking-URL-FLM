@@ -1325,24 +1325,40 @@
             const micBtn = document.getElementById('mic-btn');
             const input = document.getElementById('user-input');
 
+            // If user clicks Stop manually while recording, stop & send full captured sentence
             if (isRecording && recognition) {
                 recognition.stop();
                 return;
             }
 
+            // Stop agent TTS if currently speaking so mic doesn't pick up agent voice
+            if (window.speechSynthesis) window.speechSynthesis.cancel();
+
             recognition = new SpeechRecognition();
             recognition.lang = document.getElementById('voice-lang')?.value || 'en-IN';
             recognition.interimResults = true;
-            recognition.continuous = false;
+            recognition.continuous = true; // Keep listening through natural mid-sentence pauses!
             recognition.maxAlternatives = 1;
 
             let finalTranscript = '';
+            let silenceTimer = null;
+            let hasSpoken = false;
+            const SILENCE_WAIT_MS = 2400; // Wait 2.4 seconds of silence after user finishes speaking
+
+            const resetSilenceTimer = () => {
+                if (silenceTimer) clearTimeout(silenceTimer);
+                silenceTimer = setTimeout(() => {
+                    if (isRecording && recognition && hasSpoken) {
+                        recognition.stop();
+                    }
+                }, SILENCE_WAIT_MS);
+            };
 
             recognition.onstart = () => {
                 isRecording = true;
                 micBtn.classList.add('btn-mic-recording');
                 micBtn.textContent = '⏹️';
-                input.placeholder = `🎙️ Listening (${recognition.lang})... Speak now!`;
+                input.placeholder = `🎙️ Listening (${recognition.lang})... Speak full sentence, pause to send`;
             };
 
             recognition.onresult = (event) => {
@@ -1352,11 +1368,17 @@
                     if (event.results[i].isFinal) finalTranscript += txt + ' ';
                     else interim += txt;
                 }
-                input.value = (finalTranscript + interim).trim();
+                const combined = (finalTranscript + interim).trim();
+                if (combined) {
+                    hasSpoken = true;
+                    input.value = combined;
+                    resetSilenceTimer();
+                }
             };
 
             recognition.onerror = (event) => {
                 console.warn('Voice input error:', event.error);
+                if (silenceTimer) clearTimeout(silenceTimer);
                 isRecording = false;
                 micBtn.classList.remove('btn-mic-recording');
                 micBtn.textContent = '🎙️';
@@ -1364,6 +1386,7 @@
             };
 
             recognition.onend = () => {
+                if (silenceTimer) clearTimeout(silenceTimer);
                 isRecording = false;
                 micBtn.classList.remove('btn-mic-recording');
                 micBtn.textContent = '🎙️';
