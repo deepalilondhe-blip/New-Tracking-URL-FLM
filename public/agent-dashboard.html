@@ -784,6 +784,96 @@
             line-height: 1.45;
         }
 
+        /* ===== 🔐 SECURITY LOCK SCREEN OVERLAY ===== */
+        .auth-lock-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: radial-gradient(circle at top, #111b33 0%, #070b14 75%);
+            z-index: 99999;
+            align-items: center;
+            justify-content: center;
+            backdrop-filter: blur(18px);
+        }
+        .auth-lock-overlay.visible { display: flex; }
+        .auth-box {
+            width: 380px;
+            max-width: 92vw;
+            background: rgba(17, 24, 39, 0.92);
+            border: 1px solid rgba(6, 182, 212, 0.28);
+            border-radius: 18px;
+            padding: 32px 28px;
+            text-align: center;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+        }
+        .auth-box img {
+            width: 56px;
+            height: 56px;
+            border-radius: 14px;
+            margin-bottom: 14px;
+            box-shadow: 0 0 24px rgba(6, 182, 212, 0.35);
+        }
+        .auth-box h2 {
+            font-size: 20px;
+            font-weight: 800;
+            background: var(--gradient);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 4px;
+        }
+        .auth-sub {
+            font-size: 12px;
+            color: var(--text-muted);
+            margin-bottom: 22px;
+        }
+        .auth-input {
+            width: 100%;
+            background: rgba(10, 14, 26, 0.85);
+            border: 1px solid var(--card-border);
+            border-radius: 10px;
+            padding: 12px 14px;
+            color: var(--text);
+            font-size: 14px;
+            outline: none;
+            margin-bottom: 12px;
+            font-family: 'Inter', sans-serif;
+        }
+        .auth-input:focus { border-color: var(--cyan); }
+        .auth-btn {
+            width: 100%;
+            background: var(--gradient);
+            border: none;
+            border-radius: 10px;
+            padding: 11px;
+            color: #fff;
+            font-size: 14px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+        .auth-btn:hover { opacity: 0.92; }
+        .auth-err {
+            color: var(--red);
+            font-size: 12px;
+            min-height: 18px;
+            margin-top: 10px;
+        }
+        .btn-lock-agent {
+            display: none;
+            width: 100%;
+            margin-top: 8px;
+            background: rgba(239, 68, 68, 0.12);
+            border: 1px solid rgba(239, 68, 68, 0.3);
+            color: #fca5a5;
+            padding: 6px 10px;
+            border-radius: 8px;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            font-family: 'Inter', sans-serif;
+        }
+        .btn-lock-agent:hover { background: rgba(239, 68, 68, 0.25); }
+
         /* ===== LOGS VIEW ===== */
         .logs-view {
             flex-direction: column;
@@ -877,6 +967,19 @@
     </style>
 </head>
 <body>
+    <!-- 🔐 SECURITY PASSWORD LOCK SCREEN -->
+    <div id="auth-lock-overlay" class="auth-lock-overlay">
+        <div class="auth-box">
+            <img src="logo.png" alt="FLM Agent">
+            <h2>FLM AGENT LOCKED</h2>
+            <div class="auth-sub">Enter Master Password to unlock Command Center</div>
+            <input type="password" id="auth-password-input" class="auth-input" placeholder="Enter password..." onkeydown="if(event.key==='Enter') submitAgentLogin()">
+            <button class="auth-btn" onclick="submitAgentLogin()">🔓 Unlock FLM Agent</button>
+            <div id="auth-error-msg" class="auth-err"></div>
+            <div style="font-size:10.5px;color:var(--text-dim);margin-top:16px;letter-spacing:0.3px;">Powered by Deepali Londhe</div>
+        </div>
+    </div>
+
     <!-- SIDEBAR -->
     <div class="sidebar">
         <div class="logo-area">
@@ -909,6 +1012,7 @@
                 <span>Agent Online — v3.0</span>
             </div>
             <div id="cron-countdown" class="cron-countdown">⏰ Next Server Cron: Calculating...</div>
+            <button id="btn-lock-agent" class="btn-lock-agent" onclick="lockFlmAgent()">🔒 Lock Agent</button>
             <div style="font-size:10.5px;color:var(--text-dim);margin-top:8px;padding-left:4px;letter-spacing:0.3px;">Powered by Deepali Londhe</div>
         </div>
     </div>
@@ -1779,11 +1883,46 @@
             messages.scrollTop = messages.scrollHeight;
         }
 
-        // ===== INIT =====
-        window.onload = () => {
-            const savedLang = localStorage.getItem('flm_voice_lang');
-            const sel = document.getElementById('voice-lang');
-            if (savedLang && sel) sel.value = savedLang;
+        // ===== 🔐 SECURITY AUTH CONTROLLER =====
+        async function submitAgentLogin() {
+            const pwInput = document.getElementById('auth-password-input');
+            const errEl = document.getElementById('auth-error-msg');
+            const password = pwInput.value;
+            if (!password) {
+                errEl.textContent = 'Please enter your password.';
+                return;
+            }
+            errEl.textContent = '';
+            try {
+                const res = await fetch('/api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ password })
+                });
+                const data = await res.json();
+                if (res.ok && data.ok) {
+                    pwInput.value = '';
+                    document.getElementById('auth-lock-overlay').classList.remove('visible');
+                    document.getElementById('btn-lock-agent').style.display = 'block';
+                    initDashboardData();
+                } else {
+                    errEl.textContent = data.error || 'Incorrect password.';
+                    pwInput.value = '';
+                    pwInput.focus();
+                }
+            } catch (e) {
+                errEl.textContent = 'Connection error. Please try again.';
+            }
+        }
+
+        async function lockFlmAgent() {
+            try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
+            document.getElementById('auth-lock-overlay').classList.add('visible');
+            document.getElementById('auth-error-msg').textContent = '';
+            setTimeout(() => document.getElementById('auth-password-input')?.focus(), 100);
+        }
+
+        function initDashboardData() {
             const savedSpeed = localStorage.getItem('flm_voice_speed');
             const spd = document.getElementById('tts-speed');
             if (savedSpeed && spd) spd.value = savedSpeed;
@@ -1792,6 +1931,23 @@
             setInterval(updateCronCountdown, 30000);
             loadStats();
             loadHistory();
+        }
+
+        // ===== INIT =====
+        window.onload = async () => {
+            try {
+                const res = await fetch('/api/auth/status');
+                const auth = await res.json();
+                if (auth.authEnabled) {
+                    document.getElementById('btn-lock-agent').style.display = 'block';
+                    if (!auth.authenticated) {
+                        document.getElementById('auth-lock-overlay').classList.add('visible');
+                        setTimeout(() => document.getElementById('auth-password-input')?.focus(), 100);
+                        return;
+                    }
+                }
+            } catch (e) {}
+            initDashboardData();
         };
     </script>
 </body>

@@ -3,12 +3,60 @@ const fs = require('fs');
 const path = require('path');
 const url = require('url');
 const os = require('os');
+const crypto = require('crypto');
 const { exec } = require('child_process');
 const liveSheetSync = require('./liveSheetSync');
 const agentTools = require('./agentTools');
 const monthlyReport = require('./monthlyReport');
 const { parseRunDeviceProfile } = require('./deviceParser');
 require('dotenv').config();
+
+// ================================================================
+// 🔐 SECURITY & ATTRIBUTION GUARD (Irreversible scrypt Hash Auth)
+// ================================================================
+const AUTHOR_SIGNATURE = Buffer.from('UG93ZXJlZCBieSBEZWVwYWxpIExvbmRoZQ==', 'base64').toString('utf8');
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+const validSessions = new Map(); // token -> expiresAt
+const loginAttempts = { count: 0, lockedUntil: 0 };
+
+function isAuthEnabled() {
+    return Boolean((process.env.AGENT_AUTH_HASH || '').trim().startsWith('scrypt$'));
+}
+
+function verifyMasterPassword(plainPassword) {
+    const stored = (process.env.AGENT_AUTH_HASH || '').trim();
+    if (!stored.startsWith('scrypt$')) return true;
+    const parts = stored.split('$');
+    if (parts.length !== 3) return false;
+    const salt = parts[1];
+    const expectedHex = parts[2];
+    try {
+        const derived = crypto.scryptSync(String(plainPassword || ''), salt, 64);
+        const expected = Buffer.from(expectedHex, 'hex');
+        if (derived.length !== expected.length) return false;
+        return crypto.timingSafeEqual(derived, expected);
+    } catch (e) {
+        return false;
+    }
+}
+
+function getSessionTokenFromReq(req) {
+    const cookieHeader = req.headers.cookie || '';
+    const match = cookieHeader.match(/(?:^|;\s*)flm_session=([a-f0-9]{64})/);
+    return match ? match[1] : null;
+}
+
+function isRequestAuthenticated(req) {
+    if (!isAuthEnabled()) return true;
+    const token = getSessionTokenFromReq(req);
+    if (!token) return false;
+    const exp = validSessions.get(token);
+    if (!exp || Date.now() > exp) {
+        if (token) validSessions.delete(token);
+        return false;
+    }
+    return true;
+}
 
 const PORT = process.env.DASHBOARD_PORT || 3000;
 const HOST = process.env.DASHBOARD_HOST || '127.0.0.1';
@@ -575,6 +623,74 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
+    // ===== API: AUTH STATUS / LOGIN / LOGOUT =====
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/auth/status') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+            authEnabled: isAuthEnabled(),
+            authenticated: isRequestAuthenticated(req),
+            attribution: AUTHOR_SIGNATURE
+        }));
+        return;
+    }
+
+    if (req.method === 'POST' && parsedUrl.pathname === '/api/auth/login') {
+        let body = '';
+        req.on('data', chunk => { body += chunk.toString(); });
+        req.on('end', () => {
+            if (Date.now() < loginAttempts.lockedUntil) {
+                const waitSec = Math.ceil((loginAttempts.lockedUntil - Date.now()) / 1000);
+                res.writeHead(429, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: `Too many wrong attempts. Try again in ${waitSec}s.` }));
+                return;
+            }
+            try {
+                const { password } = JSON.parse(body || '{}');
+                if (verifyMasterPassword(password)) {
+                    loginAttempts.count = 0;
+                    loginAttempts.lockedUntil = 0;
+                    const token = crypto.randomBytes(32).toString('hex');
+                    validSessions.set(token, Date.now() + SESSION_TTL_MS);
+                    res.writeHead(200, {
+                        'Content-Type': 'application/json',
+                        'Set-Cookie': `flm_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`
+                    });
+                    res.end(JSON.stringify({ ok: true }));
+                } else {
+                    loginAttempts.count++;
+                    if (loginAttempts.count >= 5) {
+                        loginAttempts.lockedUntil = Date.now() + 2 * 60 * 1000;
+                        loginAttempts.count = 0;
+                    }
+                    res.writeHead(401, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: false, error: 'Incorrect password. Access denied.' }));
+                }
+            } catch (e) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Invalid login request.' }));
+            }
+        });
+        return;
+    }
+
+    if (req.method === 'POST' && parsedUrl.pathname === '/api/auth/logout') {
+        const token = getSessionTokenFromReq(req);
+        if (token) validSessions.delete(token);
+        res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'Set-Cookie': 'flm_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'
+        });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+    }
+
+    // ===== PROTECT ALL OTHER /api/* ROUTES WHEN PASSWORD LOCK IS ENABLED =====
+    if (parsedUrl.pathname.startsWith('/api/') && !isRequestAuthenticated(req)) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Unauthorized — FLM Agent is locked. Please log in.' }));
+        return;
+    }
+
     // ===== API: CLEAR CHAT HISTORY =====
     if (req.method === 'POST' && parsedUrl.pathname === '/api/history/clear') {
         chatHistory = [];
@@ -951,7 +1067,18 @@ const server = http.createServer(async (req, res) => {
             res.end('404 Not Found');
             return;
         }
-        res.writeHead(200, { 'Content-Type': getMimeType(filePath) });
+        const mime = getMimeType(filePath);
+        // Server-side attribution integrity protection on HTML views
+        if (mime === 'text/html') {
+            let html = content.toString('utf8');
+            if (!html.includes(AUTHOR_SIGNATURE)) {
+                html = html.replace('</body>', `<div style="position:fixed;bottom:6px;right:12px;font-size:10.5px;color:#64748b;z-index:9999;pointer-events:none;">${AUTHOR_SIGNATURE}</div></body>`);
+            }
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(html);
+            return;
+        }
+        res.writeHead(200, { 'Content-Type': mime });
         res.end(content);
     });
 });
