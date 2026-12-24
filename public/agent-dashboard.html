@@ -828,6 +828,11 @@
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;">
                     <button id="tts-toggle-btn" onclick="toggleVoiceReply()" title="Read FLM Agent replies aloud" style="background:rgba(255,255,255,0.05);border:1px solid var(--card-border);color:var(--text-muted);padding:6px 11px;border-radius:8px;font-size:11.5px;cursor:pointer;">🔇 Voice Reply: OFF</button>
+                    <select id="tts-speed" onchange="saveVoiceSpeed()" title="Voice Reading Speed" style="background:rgba(255,255,255,0.05);border:1px solid var(--card-border);color:var(--text-muted);padding:5px 8px;border-radius:8px;font-size:11.5px;cursor:pointer;">
+                        <option value="0.72">🐢 Slow (0.72x)</option>
+                        <option value="0.82" selected>🎙️ Clear (0.82x)</option>
+                        <option value="0.92">⚡ Normal (0.92x)</option>
+                    </select>
                     <button onclick="clearChatHistory()" style="background:rgba(255,255,255,0.05);border:1px solid var(--card-border);color:var(--text-muted);padding:6px 12px;border-radius:8px;font-size:11.5px;cursor:pointer;">🗑️ Clear Chat</button>
                 </div>
             </div>
@@ -1263,21 +1268,51 @@
             if (!voiceReplyEnabled && window.speechSynthesis) window.speechSynthesis.cancel();
         }
 
+        function saveVoiceSpeed() {
+            const sel = document.getElementById('tts-speed');
+            if (sel) localStorage.setItem('flm_voice_speed', sel.value);
+        }
+
         function speakTextIfEnabled(rawText) {
             if (!voiceReplyEnabled || !window.speechSynthesis) return;
             try {
                 window.speechSynthesis.cancel();
+                // Clean markdown, URLs, table pipes, and emojis; turn line breaks into natural pauses
                 const plain = rawText
-                    .replace(/[#*`_\[\]\(\)]/g, ' ')
                     .replace(/https?:\/\/\S+/g, '')
+                    .replace(/\[([^\]]+)\]\([^\)]+\)/g, '$1')
+                    .replace(/\|[\s:-]+\|/g, ' ')
+                    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+                    .replace(/[#*`_>|]/g, ' ')
+                    .replace(/\n+/g, '. ')
+                    .replace(/\s*\.\s*\./g, '.')
                     .replace(/\s+/g, ' ')
                     .trim()
-                    .slice(0, 320);
+                    .slice(0, 420);
                 if (!plain) return;
-                const utter = new SpeechSynthesisUtterance(plain);
-                utter.lang = document.getElementById('voice-lang')?.value || 'en-IN';
-                utter.rate = 1.02;
-                window.speechSynthesis.speak(utter);
+
+                const lang = document.getElementById('voice-lang')?.value || 'en-IN';
+                const speed = parseFloat(document.getElementById('tts-speed')?.value || '0.82') || 0.82;
+                const voices = window.speechSynthesis.getVoices() || [];
+                const langPrefix = lang.split('-')[0].toLowerCase();
+                // Prefer natural Google / neural voice matching the selected language
+                const bestVoice =
+                    voices.find(v => v.lang.toLowerCase() === lang.toLowerCase() && /google|natural/i.test(v.name)) ||
+                    voices.find(v => v.lang.toLowerCase() === lang.toLowerCase()) ||
+                    voices.find(v => v.lang.toLowerCase().startsWith(langPrefix) && /google|natural/i.test(v.name)) ||
+                    voices.find(v => v.lang.toLowerCase().startsWith(langPrefix)) ||
+                    null;
+
+                // Split into sentences so there is a natural pause between points
+                const sentences = plain.split(/(?<=[.!?।])\s+/).filter(s => s.trim().length > 1).slice(0, 8);
+                sentences.forEach(chunk => {
+                    const utter = new SpeechSynthesisUtterance(chunk.trim());
+                    utter.lang = lang;
+                    if (bestVoice) utter.voice = bestVoice;
+                    utter.rate = speed;
+                    utter.pitch = 1.0;
+                    window.speechSynthesis.speak(utter);
+                });
             } catch (e) {}
         }
 
@@ -1444,6 +1479,10 @@
             const savedLang = localStorage.getItem('flm_voice_lang');
             const sel = document.getElementById('voice-lang');
             if (savedLang && sel) sel.value = savedLang;
+            const savedSpeed = localStorage.getItem('flm_voice_speed');
+            const spd = document.getElementById('tts-speed');
+            if (savedSpeed && spd) spd.value = savedSpeed;
+            if (window.speechSynthesis) window.speechSynthesis.getVoices();
             loadStats();
             loadHistory();
         };
