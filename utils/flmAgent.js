@@ -556,6 +556,9 @@ class AIAgent {
                 } catch (e) {
                     return `⚠️ **Email Dispatch Failed:** ${e.message}`;
                 }
+            } else {
+                const names = agentTools.getFlmTeamDirectory().map(m => `\`${m.displayName}\``).join(', ');
+                return `⚠️ **Recipient Not Found:** Could not match the recipient name in our FLM team directory.\n\n**Available FLM Team Members:** ${names}\n\n*(Or include the exact email address directly in your prompt!)*`;
             }
         }
 

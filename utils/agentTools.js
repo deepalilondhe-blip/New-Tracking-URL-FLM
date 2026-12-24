@@ -396,6 +396,44 @@ function getFlmTeamDirectory() {
     });
 }
 
+/**
+ * Phonetic normalizer for Indian/English team member names (handles voice & spelling variants
+ * like Apeksha <-> Apexa, Dipali <-> Deepali, Jyothi <-> Jyoti, Manshi <-> Mansi, Dipesh <-> Deepesh)
+ */
+function phoneticKey(str) {
+    return String(str || '')
+        .toLowerCase()
+        .replace(/[^a-z]/g, '')
+        .replace(/ksh|cks|ks/g, 'x')
+        .replace(/ph/g, 'f')
+        .replace(/sh/g, 's')
+        .replace(/th/g, 't')
+        .replace(/dh/g, 'd')
+        .replace(/bh/g, 'b')
+        .replace(/gh/g, 'g')
+        .replace(/kh/g, 'k')
+        .replace(/ee|ea|iy|y/g, 'i')
+        .replace(/oo/g, 'u')
+        .replace(/aa/g, 'a')
+        .replace(/ck/g, 'k')
+        .replace(/([a-z])\1+/g, '$1');
+}
+
+function editDistance(a, b) {
+    const m = a.length, n = b.length;
+    const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+    for (let i = 0; i <= m; i++) dp[i][0] = i;
+    for (let j = 0; j <= n; j++) dp[0][j] = j;
+    for (let i = 1; i <= m; i++) {
+        for (let j = 1; j <= n; j++) {
+            dp[i][j] = a[i - 1] === b[j - 1]
+                ? dp[i - 1][j - 1]
+                : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
+        }
+    }
+    return dp[m][n];
+}
+
 function resolveEmailRecipients(promptText) {
     const dir = getFlmTeamDirectory();
     const lower = (promptText || '').toLowerCase();
@@ -417,11 +455,26 @@ function resolveEmailRecipients(promptText) {
         matched.add(primary);
     }
 
-    // 4. Match any FLM team member by first name or full name (word boundary safe)
+    // 4. Exact, Phonetic, and Fuzzy (edit distance <= 1) matching against all FLM team members
+    const promptWords = (lower.match(/[a-z]{3,}/g) || []);
+    const stopWords = new Set(['send', 'email', 'mail', 'today', 'report', 'make', 'professional', 'now', 'please', 'saying', 'about', 'that', 'with', 'from', 'this', 'have', 'been', 'status', 'update', 'team', 'forward', 'message', 'note', 'subject', 'passed', 'failed', 'urls', 'all', 'the', 'and', 'for']);
+
     for (const member of dir) {
+        // Exact word match
         const rxFirst = new RegExp(`\\b${member.firstName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
         if (rxFirst.test(lower)) {
             matched.add(member.email);
+            continue;
+        }
+        // Phonetic or fuzzy match on non-stop words (catches Apeksha -> Apexa, Dipali -> Deepali, Jyothi -> Jyoti, etc.)
+        const targetPhon = phoneticKey(member.firstName);
+        for (const w of promptWords) {
+            if (stopWords.has(w) || w.length < 4) continue;
+            const wPhon = phoneticKey(w);
+            if (wPhon === targetPhon || (wPhon.length >= 4 && targetPhon.length >= 4 && editDistance(wPhon, targetPhon) <= 1)) {
+                matched.add(member.email);
+                break;
+            }
         }
     }
 
