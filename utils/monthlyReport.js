@@ -387,7 +387,7 @@ async function renderMonthlyExcelBuffer(data) {
     titleCell.value = `FLM AUTOMATION — MONTHLY EXECUTIVE SUMMARY (${data.monthLabel.toUpperCase()})`;
     titleCell.font = { name: 'Times New Roman', size: 15, bold: true, color: { argb: 'FFFFFFFF' } };
     titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
-    titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    titleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 2 };
     ws.getRow(1).height = 36;
 
     // Row 2: KPI Strip
@@ -396,7 +396,7 @@ async function renderMonthlyExcelBuffer(data) {
     kpiCell.value = `Active URLs: ${data.totalCampaigns}    |    Days Executed: ${data.activeDays}    |    Total Leads Verified: ${data.totalLeads.toLocaleString()}    |    Monthly Uptime: ${data.overallUptime.toFixed(1)}%    |    Missed Days: ${data.totalMissedCampDays}    |    Period: ${data.dateRange}`;
     kpiCell.font = { name: 'Times New Roman', size: 11, bold: true, color: { argb: 'FF0F172A' } };
     kpiCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
-    kpiCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    kpiCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 2 };
     kpiCell.border = { bottom: { style: 'medium', color: { argb: 'FF94A3B8' } } };
     ws.getRow(2).height = 26;
 
