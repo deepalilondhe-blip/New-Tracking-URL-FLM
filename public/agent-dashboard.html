@@ -998,17 +998,7 @@
             <div class="input-area">
                 <input type="file" id="file-input" style="display: none;" accept="image/*" onchange="previewImage()">
                 <button class="btn-icon" title="Attach screenshot" onclick="document.getElementById('file-input').click()">📎</button>
-                <select id="voice-lang" class="voice-lang-select" title="Voice Input Language (English, Marathi, Gujarati, Hindi, etc.)" onchange="saveVoiceLang()">
-                    <option value="en-IN">🌐 EN (India)</option>
-                    <option value="mr-IN">🗣️ मराठी (MR)</option>
-                    <option value="gu-IN">🗣️ ગુજરાતી (GU)</option>
-                    <option value="hi-IN">🗣️ हिन्दी (HI)</option>
-                    <option value="en-US">🌐 EN (US)</option>
-                    <option value="ta-IN">🗣️ தமிழ் (TA)</option>
-                    <option value="te-IN">🗣️ తెలుగు (TE)</option>
-                    <option value="kn-IN">🗣️ ಕನ್ನಡ (KN)</option>
-                </select>
-                <button class="btn-icon" id="mic-btn" title="Speak command in your selected language" onclick="toggleVoiceInput()">🎙️</button>
+                <button class="btn-icon" id="mic-btn" title="Speak command in any language" onclick="toggleVoiceInput()">🎙️</button>
                 <input type="text" id="user-input" placeholder="Ask or speak to FLM Agent in any language..." onkeydown="if(event.key === 'Enter') sendMessage()">
                 <button class="btn-send" onclick="sendMessage()">Send ↗</button>
             </div>
@@ -1575,7 +1565,10 @@
                     .slice(0, 420);
                 if (!plain) return;
 
-                const lang = document.getElementById('voice-lang')?.value || 'en-IN';
+                // Auto-detect reply script for natural voice output (Gujarati, Marathi/Hindi Devanagari, or English)
+                let lang = 'en-IN';
+                if (/[\u0A80-\u0AFF]/.test(plain)) lang = 'gu-IN';
+                else if (/[\u0900-\u097F]/.test(plain)) lang = 'mr-IN';
                 const speed = parseFloat(document.getElementById('tts-speed')?.value || '0.82') || 0.82;
                 const voices = window.speechSynthesis.getVoices() || [];
                 const langPrefix = lang.split('-')[0].toLowerCase();
@@ -1619,7 +1612,7 @@
             if (window.speechSynthesis) window.speechSynthesis.cancel();
 
             recognition = new SpeechRecognition();
-            recognition.lang = document.getElementById('voice-lang')?.value || 'en-IN';
+            recognition.lang = 'en-IN'; // Understands English + Indian regional phrases cleanly without cluttering UI
             recognition.interimResults = true;
             recognition.continuous = true; // Keep listening through natural mid-sentence pauses!
             recognition.maxAlternatives = 1;
@@ -1642,7 +1635,7 @@
                 isRecording = true;
                 micBtn.classList.add('btn-mic-recording');
                 micBtn.textContent = '⏹️';
-                input.placeholder = `🎙️ Listening (${recognition.lang})... Speak full sentence, pause to send`;
+                input.placeholder = `🎙️ Listening... Speak your full sentence, pause to send`;
             };
 
             recognition.onresult = (event) => {

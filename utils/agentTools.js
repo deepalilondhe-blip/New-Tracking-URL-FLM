@@ -4,6 +4,7 @@ const http = require('http');
 const https = require('https');
 const tls = require('tls');
 const axios = require('axios');
+const nodemailer = require('nodemailer');
 const liveSheetSync = require('./liveSheetSync');
 require('dotenv').config({ path: path.resolve(__dirname, '..', '.env') });
 
@@ -374,11 +375,135 @@ async function buildAnalyticsPayload(days = 14) {
     };
 }
 
+/**
+ * Resolve FLM team member names/aliases or explicit email addresses from .env recipient/CC lists
+ */
+function getFlmTeamDirectory() {
+    const rawEmails = [
+        process.env.REPORT_EMAIL_RECIPIENT || 'deepali.londhe@magnetoitsolutions.com',
+        ...(process.env.REPORT_EMAIL_CC || '').split(',')
+    ]
+        .map(e => e.trim())
+        .filter(Boolean);
+
+    const unique = [...new Set(rawEmails)];
+    return unique.map(email => {
+        const localPart = email.split('@')[0].toLowerCase(); // e.g. "mansi.kriplani" or "nivedita"
+        const parts = localPart.split(/[._-]+/).filter(Boolean);
+        const firstName = parts[0] || localPart;
+        const displayName = parts.map(p => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
+        return { email, firstName, fullKey: localPart, displayName, parts };
+    });
+}
+
+function resolveEmailRecipients(promptText) {
+    const dir = getFlmTeamDirectory();
+    const lower = (promptText || '').toLowerCase();
+    const matched = new Set();
+
+    // 1. Direct email addresses explicitly written in prompt
+    const directEmails = promptText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || [];
+    directEmails.forEach(e => matched.add(e.trim().toLowerCase()));
+
+    // 2. "all team" / "everyone" / "entire team" / "whole team"
+    if (/\b(all\s*team|entire\s*team|whole\s*team|everyone|all\s*members|sagle\s*team)\b/i.test(lower)) {
+        dir.forEach(m => matched.add(m.email));
+        return Array.from(matched);
+    }
+
+    // 3. "me" / "myself" / "mala" -> primary recipient (Deepali)
+    if (/\b(to\s+me|myself|to\s+mala|mala\s+email|mala\s+mail|mla\s+email|mla\s+mail)\b/i.test(lower)) {
+        const primary = (process.env.REPORT_EMAIL_RECIPIENT || 'deepali.londhe@magnetoitsolutions.com').trim();
+        matched.add(primary);
+    }
+
+    // 4. Match any FLM team member by first name or full name (word boundary safe)
+    for (const member of dir) {
+        const rxFirst = new RegExp(`\\b${member.firstName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+        if (rxFirst.test(lower)) {
+            matched.add(member.email);
+        }
+    }
+
+    return Array.from(matched);
+}
+
+/**
+ * Send either a live FLM Execution Report email or a clean custom message email to FLM team members
+ */
+async function sendTeamEmail({ recipients, subject, customBody = null, includeReport = false, targetDate = null }) {
+    const user = (process.env.SMTP_USER || '').trim();
+    const pass = (process.env.SMTP_PASS || '').trim();
+    if (!user || !pass) {
+        throw new Error('SMTP_USER / SMTP_PASS not configured in .env');
+    }
+    if (!recipients || recipients.length === 0) {
+        throw new Error('No recipient matched. Please mention a team member name (e.g., Mansi, Sachin, Ilfas, Apexa, Deepali) or email address.');
+    }
+
+    const transporter = nodemailer.createTransport({
+        service: 'gmail',
+        auth: { user, pass }
+    });
+
+    let finalSubject = subject;
+    let htmlBody = '';
+    let textBody = '';
+
+    if (includeReport) {
+        const report = await liveSheetSync.getReportForDate(targetDate, false);
+        finalSubject = finalSubject || `FLM Automation Report — ${report.date} (${report.passed}/${report.totalCampaigns} Passed)`;
+        const noteBlock = customBody
+            ? `<div style="margin-bottom:16px;padding:12px 16px;background:#eff6ff;border-left:4px solid #0284c7;font-family:'Times New Roman',serif;font-size:15px;"><strong>Note:</strong> ${customBody.replace(/</g, '&lt;')}</div>`
+            : '';
+        htmlBody = generateHtmlReport(report).replace('<h1>', `${noteBlock}<h1>`);
+        textBody = `${customBody ? customBody + '\n\n' : ''}FLM Automation Report (${report.date}): ${report.passed}/${report.totalCampaigns} Passed (${report.successRate}%).`;
+    } else {
+        finalSubject = finalSubject || 'FLM Automation Update';
+        const safeMsg = (customBody || 'FLM Automation status update from Deepali Londhe.').replace(/</g, '&lt;').replace(/\n/g, '<br>');
+        htmlBody = `
+          <div style="font-family:'Times New Roman',Georgia,serif;color:#111827;max-width:680px;margin:0 auto;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
+            <div style="background:linear-gradient(135deg,#0891b2,#6d28d9);padding:16px 22px;color:#ffffff;">
+              <div style="font-size:18px;font-weight:bold;letter-spacing:0.5px;">FLM AUTOMATION</div>
+              <div style="font-size:12px;opacity:0.9;">Message dispatched via FLM Agent</div>
+            </div>
+            <div style="padding:22px;font-size:15px;line-height:1.65;">
+              ${safeMsg}
+              <br><br>
+              <div style="color:#475569;font-size:13px;border-top:1px solid #e2e8f0;padding-top:12px;">
+                Best regards,<br>
+                <strong>Deepali Londhe</strong><br>
+                QA Automation — FLM Automation Suite
+              </div>
+            </div>
+          </div>`;
+        textBody = `${customBody || 'FLM Automation update.'}\n\nBest regards,\nDeepali Londhe\nQA Automation — FLM Automation Suite`;
+    }
+
+    const info = await transporter.sendMail({
+        from: `"FLM Automation" <${user}>`,
+        to: recipients.join(', '),
+        subject: finalSubject,
+        text: textBody,
+        html: htmlBody
+    });
+
+    return {
+        from: `FLM Automation <${user}>`,
+        to: recipients,
+        subject: finalSubject,
+        messageId: info.messageId || 'sent'
+    };
+}
+
 module.exports = {
     traceUrlChain,
     diagnoseCampaign,
     dispatchSummaryAlert,
     generateCsvReport,
     generateHtmlReport,
-    buildAnalyticsPayload
+    buildAnalyticsPayload,
+    getFlmTeamDirectory,
+    resolveEmailRecipients,
+    sendTeamEmail
 };

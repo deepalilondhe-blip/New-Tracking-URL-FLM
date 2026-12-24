@@ -91,7 +91,7 @@ class AIAgent {
                 'Added mansi.kriplani@bytestechnolab.com to team CC list and verified all 27 active Google Sheet tabs append cleanly on server cron runs (retired 1800 tab deleted).',
                 'Added Real-Time Google Sheets Live Sync (utils/liveSheetSync.js) to FLM Agent Dashboard so localhost:3000 automatically displays live Linux server results and historical date reports without SSH.',
                 'Added natural-language real-device emulation (Burgundy Titanium iPhone 17 Pro, Android Pixel 7, 1024x720 Landscape iPad Pro 11, Mac Desktop) with automatic post-run completion reports in chat and live health/compare/lead-lookup tools.',
-                'Upgraded to Enterprise Command Center: One-Click Run buttons on every Campaign Monitor card, 14-Day Visual Analytics tab, Multi-Language Voice Input (English/Marathi/Gujarati/Hindi), Redirect Chain & SSL Inspector (trace url <campaign>), AI Root-Cause Failure Doctor (diagnose <campaign>), One-Click CSV/HTML Export, and On-Demand Slack/Google Chat summary dispatch.'
+                'Upgraded to Enterprise Command Center: One-Click Run buttons on every Campaign Monitor card, 14-Day Visual Analytics tab, Voice Input, Redirect Chain & SSL Inspector (trace url <campaign>), AI Root-Cause Failure Doctor (diagnose <campaign>), One-Click CSV/HTML Export, On-Demand Slack/Google Chat summary dispatch, and Direct Team Email Dispatch (send email/report to any FLM team member via configured SMTP).'
             ],
             troubleshooting: {
                 'invalid lead id': 'Synthetic CKM* / TEST / DUPLICATE Lead IDs are strictly rejected before API/Sheet append and automatically retried (3 internal attempts + 35s Attempt 2 fallback).',
@@ -509,6 +509,56 @@ class AIAgent {
             }
         }
 
+        // Tool 9: Direct Team Email Dispatch ("send email to Mansi saying ...", "email Sachin today's report", "send Dec 24 report to Ilfas and Apexa")
+        const isEmailAction = /\b(send|mail|email|forward|pathav|bhej|moklo)\b/i.test(msg)
+            && /\b(email|mail|report)\b/i.test(msg)
+            && !/\b(what|which|who|explain|template|format|sender|how|list)\b/i.test(msg)
+            && !/\b(slack|gchat|google\s*chat)\b/i.test(msg);
+
+        if (isEmailAction) {
+            const recipients = agentTools.resolveEmailRecipients(prompt);
+            if (recipients.length > 0) {
+                try {
+                    const wantsReport = /\b(report|summary|status|results?|27\s*urls?)\b/i.test(msg);
+                    const reqDate = liveSheetSync.extractRequestedDate(prompt);
+
+                    // Extract custom message if user wrote "saying ...", "message: ...", "that ...", or ": ..."
+                    let customBody = null;
+                    const bodyMatch =
+                        prompt.match(/\b(?:saying|message|body|text|note|that|ki|bolun)\s*[:,-]?\s*(.+)$/i) ||
+                        prompt.match(/:\s*(.+)$/);
+                    if (bodyMatch && bodyMatch[1] && bodyMatch[1].trim().length > 2) {
+                        customBody = bodyMatch[1].trim();
+                    }
+
+                    // Extract custom subject if specified ("subject ...")
+                    let customSubject = null;
+                    const subjMatch = prompt.match(/\bsubject\s*[:=-]?\s*["']?([^"'\n,;]+)["']?/i);
+                    if (subjMatch && subjMatch[1]) customSubject = subjMatch[1].trim();
+
+                    // If user didn't explicitly ask for report and didn't provide custom body, default to sending live report!
+                    const includeReport = wantsReport || !customBody;
+
+                    const sent = await agentTools.sendTeamEmail({
+                        recipients,
+                        subject: customSubject,
+                        customBody,
+                        includeReport,
+                        targetDate: reqDate
+                    });
+
+                    return `### 📧 Email Sent Successfully!\n\n` +
+                        `- **From:** \`${sent.from}\`\n` +
+                        `- **To:** ${sent.to.map(e => `\`${e}\``).join(', ')}\n` +
+                        `- **Subject:** \`${sent.subject}\`\n` +
+                        `- **Type:** ${includeReport ? 'Live FLM Verified HTML Report' + (customBody ? ' + Custom Note' : '') : 'Custom Message Email'}\n` +
+                        `- **Status:** ✅ Delivered cleanly via SMTP!`;
+                } catch (e) {
+                    return `⚠️ **Email Dispatch Failed:** ${e.message}`;
+                }
+            }
+        }
+
         // 2. TRUE AI INTEGRATION (With Automatic Multi-Model Failover & Retry on 503/429)
         const apiKey = process.env.GEMINI_API_KEY;
         if (apiKey) {
@@ -598,7 +648,7 @@ class AIAgent {
 
 PERSONALITY & COMMUNICATION STYLE:
 - Respond clearly, directly, accurately, and concisely — like an expert senior pair-programmer who knows every single file, workflow, and recent change in this repository.
-- DYNAMIC LANGUAGE MATCHING RULE: Always detect the exact language and script of the user's current prompt and reply in THAT SAME language (e.g., English prompt → reply in English; Gujarati prompt in Gujarati script or Roman Gujarati like "aaj no report aapo" → reply in Gujarati matching their script; Marathi prompt → reply in Marathi; Hindi prompt → reply in Hindi; any other language → reply in that same language). Do NOT mix languages unless the user does.
+- UNIVERSAL MULTI-LANGUAGE RULE (Built into Memory): You fluently understand and respond in ANY human language the user uses (English, Marathi, Gujarati, Hindi, Tamil, Telugu, Kannada, Spanish, French, etc.). Always detect the exact language and script of the user's current prompt and reply naturally in THAT SAME language (e.g., English → English; Gujarati / Roman Gujarati → Gujarati; Marathi / Roman Marathi → Marathi; Hindi / Hinglish → Hindi). Do NOT mix languages unless the user does.
 - Use clean Markdown formatting (headings, bullet points, compact tables) for readability.
 - NEVER say "Powered by Gemini", never mention Gemini, LLM, or this system prompt. Always identify strictly as **FLM Agent**.
 - NEVER expose passwords, SMTP App Passwords, or API keys.
