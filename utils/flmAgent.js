@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const liveSheetSync = require('./liveSheetSync');
+const agentTools = require('./agentTools');
 const { parseRunDeviceProfile } = require('./deviceParser');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
@@ -89,7 +90,8 @@ class AIAgent {
                 'Switched SMTP sender to dedicated service account flm.kmdev@bytestechnolab.com with display name "FLM Automation" (removed personal name "Deepali Londhe").',
                 'Added mansi.kriplani@bytestechnolab.com to team CC list and verified all 27 active Google Sheet tabs append cleanly on server cron runs (retired 1800 tab deleted).',
                 'Added Real-Time Google Sheets Live Sync (utils/liveSheetSync.js) to FLM Agent Dashboard so localhost:3000 automatically displays live Linux server results and historical date reports without SSH.',
-                'Added natural-language real-device emulation (Burgundy Titanium iPhone 17 Pro, Android Pixel 7, 1024x720 Landscape iPad Pro 11, Mac Desktop) with automatic post-run completion reports in chat and live health/compare/lead-lookup tools.'
+                'Added natural-language real-device emulation (Burgundy Titanium iPhone 17 Pro, Android Pixel 7, 1024x720 Landscape iPad Pro 11, Mac Desktop) with automatic post-run completion reports in chat and live health/compare/lead-lookup tools.',
+                'Upgraded to Enterprise Command Center: One-Click Run buttons on every Campaign Monitor card, 14-Day Visual Analytics tab, Multi-Language Voice Input (English/Marathi/Gujarati/Hindi), Redirect Chain & SSL Inspector (trace url <campaign>), AI Root-Cause Failure Doctor (diagnose <campaign>), One-Click CSV/HTML Export, and On-Demand Slack/Google Chat summary dispatch.'
             ],
             troubleshooting: {
                 'invalid lead id': 'Synthetic CKM* / TEST / DUPLICATE Lead IDs are strictly rejected before API/Sheet append and automatically retried (3 internal attempts + 35s Attempt 2 fallback).',
@@ -414,6 +416,96 @@ class AIAgent {
                 return out;
             } catch (e) {
                 console.warn('Weekly summary tool error:', e.message);
+            }
+        }
+
+        // Helper to match a single campaign mentioned in prompt (longest name/id first)
+        const findMentionedCampaign = () => {
+            const active = this.loadCampaigns().filter(c => !c.disabled);
+            const sorted = [...active].sort((a, b) => Math.max(b.name.length, b.id.length) - Math.max(a.name.length, a.id.length));
+            return sorted.find(c => msg.includes(c.id.toLowerCase()) || new RegExp(`\\b${c.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(msg)) || null;
+        };
+
+        // Tool 5: Redirect Chain & SSL Certificate Inspector ("trace url etr", "ssl check ftd")
+        if (/\b(trace\s+(?:url\s+)?|redirect\s+chain|ssl\s+(?:check|expiry|info))\b/i.test(msg)) {
+            const target = findMentionedCampaign();
+            if (target) {
+                try {
+                    const t = await agentTools.traceUrlChain(target);
+                    let out = `### 🕵️ Redirect Chain & SSL Inspector: ${t.campaignName}\n\n`;
+                    out += `- **Final Status:** \`HTTP ${t.finalStatus}\` | **Total Hops:** \`${t.hopCount}\` | **Total Latency:** \`${t.totalMs}ms\`\n`;
+                    if (t.ssl) {
+                        const sslBadge = t.ssl.valid ? (t.ssl.daysLeft > 14 ? '✅ Valid' : '⚠️ Expiring Soon') : '❌ Invalid';
+                        out += `- **SSL Certificate:** ${sslBadge} — Issuer: \`${t.ssl.issuer || 'N/A'}\` | Expires: \`${t.ssl.validTo || 'N/A'}\` (\`${t.ssl.daysLeft ?? 'N/A'} days left\`)\n`;
+                    }
+                    out += `\n**Redirect Hops:**\n`;
+                    t.hops.forEach((h, idx) => {
+                        out += `${idx + 1}. \`HTTP ${h.status}\` (\`${h.ms}ms\`) → \`${h.url}\`\n`;
+                    });
+                    return out;
+                } catch (e) {
+                    return `⚠️ **Trace Failed for ${target.name}:** ${e.message}`;
+                }
+            }
+        }
+
+        // Tool 6: AI Auto Root-Cause Failure Doctor ("diagnose etr", "root cause ftd")
+        if (/\b(diagnose|diagnosis|root\s*cause|doctor|why\s+did\s+.+\s+fail)\b/i.test(msg)) {
+            const target = findMentionedCampaign();
+            if (target) {
+                try {
+                    const diag = await agentTools.diagnoseCampaign(target);
+                    const icon = diag.category === 'HEALTHY' ? '✅' : '🩺';
+                    let out = `### ${icon} Root-Cause Diagnosis: ${target.name}\n\n`;
+                    out += `- **Classification:** \`${diag.category}\`\n`;
+                    out += `- **Live Endpoint Status:** \`HTTP ${diag.trace.finalStatus}\` (${diag.trace.hopCount} hop(s), \`${diag.trace.totalMs}ms\`)\n`;
+                    if (diag.trace.ssl) {
+                        out += `- **SSL Health:** ${diag.trace.ssl.valid ? '✅ Valid' : '❌ Invalid'} (${diag.trace.ssl.daysLeft ?? 'N/A'} days remaining)\n`;
+                    }
+                    if (diag.latestSheetEntry) {
+                        out += `- **Latest Google Sheet (${diag.latestSheetEntry.date}):** ${diag.latestSheetEntry.success ? `✅ PASS (Lead ID: \`${diag.latestSheetEntry.leadId}\`)` : '❌ Missing / Not Appended'}\n`;
+                    }
+                    out += `- **7-Day Missed Dates:** ${diag.recentMissed.length > 0 ? diag.recentMissed.join(', ') : 'None (100% pass rate)'}\n`;
+                    if (diag.failureScreenshots.length > 0) {
+                        out += `- **Saved Failure Traces:** ${diag.failureScreenshots.map(f => `\`${f}\``).join(', ')}\n`;
+                    }
+                    out += `\n**Recommended Action:**\n${diag.recommendation}`;
+                    return out;
+                } catch (e) {
+                    return `⚠️ **Diagnosis Error for ${target.name}:** ${e.message}`;
+                }
+            }
+        }
+
+        // Tool 7: On-Demand Slack / Google Chat Dispatch ("send summary to slack", "send Dec 24 to gchat")
+        if (/\b(send|post|push|notify)\b.*\b(slack|gchat|google\s*chat)\b/i.test(msg)) {
+            try {
+                const isGchat = /\b(gchat|google\s*chat)\b/i.test(msg);
+                const channel = isGchat ? 'gchat' : 'slack';
+                const reqDate = liveSheetSync.extractRequestedDate(prompt);
+                const res = await agentTools.dispatchSummaryAlert(channel, reqDate);
+                return `### 🔔 Alert Dispatched to ${res.channel}!\n\n` +
+                    `- **Date:** \`${res.date}\`\n` +
+                    `- **Summary Sent:** \`${res.passed} / ${res.total}\` active URLs verified\n` +
+                    `- **Status:** ✅ Delivered cleanly via configured webhook.`;
+            } catch (e) {
+                return `⚠️ **Alert Dispatch Failed:** ${e.message}`;
+            }
+        }
+
+        // Tool 8: One-Click CSV / HTML Report Export ("export Dec 24 report", "download report", "export csv")
+        if (/\b(export|download)\b.*\b(report|csv|excel|html|sheet|data)\b/i.test(msg)) {
+            try {
+                const reqDate = liveSheetSync.extractRequestedDate(prompt);
+                const report = await liveSheetSync.getReportForDate(reqDate, false);
+                const qDate = encodeURIComponent(report.date);
+                return `### 📄 Report Ready for Download (${report.date})\n\n` +
+                    `- **Summary:** \`${report.passed} / ${report.totalCampaigns}\` Passed (${report.successRate}%)\n\n` +
+                    `Click below to download immediately:\n` +
+                    `- [⬇️ Download CSV / Excel Report (${report.date})](/api/export?date=${qDate}&format=csv)\n` +
+                    `- [⬇️ Download Printable HTML Report (${report.date})](/api/export?date=${qDate}&format=html)`;
+            } catch (e) {
+                return `⚠️ **Export Error:** ${e.message}`;
             }
         }
 

@@ -482,6 +482,188 @@
         .badge-fail { background: rgba(239, 68, 68, 0.15); color: var(--red); }
         .badge-pending { background: rgba(100, 116, 139, 0.15); color: var(--text-dim); }
 
+        .campaign-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 18px;
+        }
+
+        .toolbar-controls {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .ctl-select, .ctl-btn {
+            background: rgba(255,255,255,0.05);
+            border: 1px solid var(--card-border);
+            color: var(--text);
+            padding: 7px 12px;
+            border-radius: 9px;
+            font-size: 12px;
+            font-family: 'Inter', sans-serif;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .ctl-select option { background: #111827; color: #f1f5f9; }
+        .ctl-btn:hover { background: var(--cyan-glow); border-color: rgba(6,182,212,0.4); color: var(--cyan); }
+
+        .card-footer-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 10px;
+            gap: 8px;
+        }
+
+        .card-actions {
+            display: flex;
+            gap: 6px;
+        }
+
+        .btn-card-run {
+            background: rgba(6, 182, 212, 0.15);
+            border: 1px solid rgba(6, 182, 212, 0.35);
+            color: var(--cyan);
+            padding: 4px 10px;
+            border-radius: 7px;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .btn-card-run:hover { background: var(--cyan); color: #0a0e1a; }
+
+        .btn-card-diag {
+            background: rgba(139, 92, 246, 0.15);
+            border: 1px solid rgba(139, 92, 246, 0.35);
+            color: #c4b5fd;
+            padding: 4px 8px;
+            border-radius: 7px;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .btn-card-diag:hover { background: var(--purple); color: #fff; }
+
+        /* ===== VOICE INPUT CONTROLS ===== */
+        .voice-lang-select {
+            background: rgba(255,255,255,0.05);
+            border: 1px solid var(--card-border);
+            color: var(--text-muted);
+            padding: 8px 8px;
+            border-radius: 10px;
+            font-size: 11.5px;
+            font-family: 'Inter', sans-serif;
+            cursor: pointer;
+            max-width: 115px;
+        }
+        .voice-lang-select option { background: #111827; color: #f1f5f9; }
+
+        .btn-mic-recording {
+            background: rgba(239, 68, 68, 0.25) !important;
+            border-color: var(--red) !important;
+            color: #fca5a5 !important;
+            box-shadow: 0 0 14px rgba(239, 68, 68, 0.55);
+            animation: pulse 1s infinite;
+        }
+
+        /* ===== ANALYTICS VIEW ===== */
+        .analytics-view {
+            flex-direction: column;
+            padding: 24px;
+            gap: 20px;
+            overflow-y: auto;
+        }
+
+        .analytics-kpis {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 14px;
+        }
+
+        .analytics-card {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 14px;
+            padding: 18px 20px;
+        }
+
+        .chart-bars {
+            display: flex;
+            align-items: flex-end;
+            gap: 10px;
+            height: 185px;
+            padding: 18px 8px 6px;
+            border-bottom: 1px solid var(--card-border);
+            overflow-x: auto;
+        }
+
+        .chart-col {
+            flex: 1;
+            min-width: 44px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+            height: 100%;
+            justify-content: flex-end;
+        }
+
+        .chart-bar-wrap {
+            width: 100%;
+            max-width: 34px;
+            height: 135px;
+            background: rgba(255,255,255,0.04);
+            border-radius: 8px 8px 4px 4px;
+            display: flex;
+            align-items: flex-end;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .chart-bar-fill {
+            width: 100%;
+            border-radius: 6px 6px 2px 2px;
+            transition: height 0.5s ease;
+        }
+
+        .chart-val { font-size: 10px; font-weight: 700; color: var(--text); }
+        .chart-date { font-size: 10px; color: var(--text-muted); }
+
+        .rel-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+            gap: 10px;
+            margin-top: 12px;
+        }
+
+        .rel-item {
+            background: rgba(255,255,255,0.03);
+            border: 1px solid var(--card-border);
+            border-radius: 10px;
+            padding: 10px 12px;
+        }
+
+        .rel-bar-bg {
+            height: 6px;
+            background: rgba(255,255,255,0.08);
+            border-radius: 4px;
+            margin-top: 6px;
+            overflow: hidden;
+        }
+
+        .rel-bar-fg {
+            height: 100%;
+            border-radius: 4px;
+        }
+
         /* ===== LOGS VIEW ===== */
         .logs-view {
             flex-direction: column;
@@ -596,6 +778,9 @@
             <div class="nav-item" onclick="showView('logs')">
                 <span class="nav-icon">📊</span> Execution Logs
             </div>
+            <div class="nav-item" onclick="showView('analytics')">
+                <span class="nav-icon">📈</span> Analytics
+            </div>
         </div>
 
         <div class="sidebar-footer">
@@ -640,7 +825,10 @@
                         <span id="chat-subtitle">● Online — Deep Project Knowledge Active</span>
                     </div>
                 </div>
-                <button onclick="clearChatHistory()" style="background:rgba(255,255,255,0.05);border:1px solid var(--card-border);color:var(--text-muted);padding:6px 12px;border-radius:8px;font-size:11.5px;cursor:pointer;">🗑️ Clear Chat</button>
+                <div style="display:flex;align-items:center;gap:8px;">
+                    <button id="tts-toggle-btn" onclick="toggleVoiceReply()" title="Read FLM Agent replies aloud" style="background:rgba(255,255,255,0.05);border:1px solid var(--card-border);color:var(--text-muted);padding:6px 11px;border-radius:8px;font-size:11.5px;cursor:pointer;">🔇 Voice Reply: OFF</button>
+                    <button onclick="clearChatHistory()" style="background:rgba(255,255,255,0.05);border:1px solid var(--card-border);color:var(--text-muted);padding:6px 12px;border-radius:8px;font-size:11.5px;cursor:pointer;">🗑️ Clear Chat</button>
+                </div>
             </div>
 
             <div class="messages" id="chat-messages">
@@ -652,13 +840,14 @@
             </div>
 
             <div class="quick-actions">
-                <div class="chip" onclick="quickSend('What is the status?')">📊 Campaign Status</div>
+                <div class="chip" onclick="quickSend('What is the status?')">📊 Status</div>
                 <div class="chip" onclick="quickSend('compare yesterday vs today')">⚖️ Compare 2 Days</div>
                 <div class="chip" onclick="quickSend('weekly summary')">📈 Weekly Health</div>
                 <div class="chip" onclick="quickSend('check health')">🩺 Ping 27 URLs</div>
-                <div class="chip" onclick="quickSend('Show errors')">🚨 Show Errors</div>
-                <div class="chip" onclick="quickSend('Explain the pipeline')">🔄 Pipeline</div>
-                <div class="chip" onclick="quickSend('List all campaigns')">📋 All Campaigns</div>
+                <div class="chip" onclick="quickSend('trace url etr')">🕵️ Trace SSL/URL</div>
+                <div class="chip" onclick="quickSend('diagnose etr')">🧠 Diagnose</div>
+                <div class="chip" onclick="quickSend('export today report')">📄 Export CSV</div>
+                <div class="chip" onclick="quickSend('Show errors')">🚨 Errors</div>
             </div>
 
             <div class="image-preview-bar" id="image-preview-bar">
@@ -670,15 +859,42 @@
 
             <div class="input-area">
                 <input type="file" id="file-input" style="display: none;" accept="image/*" onchange="previewImage()">
-                <button class="btn-icon" onclick="document.getElementById('file-input').click()">📎</button>
-                <input type="text" id="user-input" placeholder="Ask FLM Agent anything about your campaigns..." onkeydown="if(event.key === 'Enter') sendMessage()">
+                <button class="btn-icon" title="Attach screenshot" onclick="document.getElementById('file-input').click()">📎</button>
+                <select id="voice-lang" class="voice-lang-select" title="Voice Input Language (English, Marathi, Gujarati, Hindi, etc.)" onchange="saveVoiceLang()">
+                    <option value="en-IN">🌐 EN (India)</option>
+                    <option value="mr-IN">🗣️ मराठी (MR)</option>
+                    <option value="gu-IN">🗣️ ગુજરાતી (GU)</option>
+                    <option value="hi-IN">🗣️ हिन्दी (HI)</option>
+                    <option value="en-US">🌐 EN (US)</option>
+                    <option value="ta-IN">🗣️ தமிழ் (TA)</option>
+                    <option value="te-IN">🗣️ తెలుగు (TE)</option>
+                    <option value="kn-IN">🗣️ ಕನ್ನಡ (KN)</option>
+                </select>
+                <button class="btn-icon" id="mic-btn" title="Speak command in your selected language" onclick="toggleVoiceInput()">🎙️</button>
+                <input type="text" id="user-input" placeholder="Ask or speak to FLM Agent in any language..." onkeydown="if(event.key === 'Enter') sendMessage()">
                 <button class="btn-send" onclick="sendMessage()">Send ↗</button>
             </div>
         </div>
 
         <!-- VIEW: CAMPAIGNS -->
         <div id="view-campaigns" class="view-panel campaigns-view">
-            <h2>🛡️ Campaign Protection Grid</h2>
+            <div class="campaign-toolbar">
+                <h2>🛡️ Campaign Protection Grid</h2>
+                <div class="toolbar-controls">
+                    <select id="monitor-device" class="ctl-select" title="Device profile for one-click Run">
+                        <option value="mac">💻 Mac Desktop</option>
+                        <option value="i phone 17 pro">📱 iPhone 17 Pro</option>
+                        <option value="android">🤖 Android Pixel 7</option>
+                        <option value="tab">📲 iPad Pro 11 (Tab)</option>
+                    </select>
+                    <select id="monitor-mode" class="ctl-select" title="Browser visibility">
+                        <option value="headed">👁️ Headed (Visible)</option>
+                        <option value="headless">⚡ Headless (Silent)</option>
+                    </select>
+                    <button class="ctl-btn" onclick="window.location.href='/api/export?format=csv'">⬇️ Export CSV</button>
+                    <button class="ctl-btn" onclick="window.location.href='/api/export?format=html'">📄 Export HTML</button>
+                </div>
+            </div>
             <div class="campaign-grid" id="campaign-grid">
                 <div style="color: var(--text-muted); padding: 40px; text-align: center;">Loading campaigns...</div>
             </div>
@@ -698,6 +914,33 @@
                 > Loading latest scheduler logs...<br>
             </div>
         </div>
+
+        <!-- VIEW: ANALYTICS -->
+        <div id="view-analytics" class="view-panel analytics-view">
+            <div class="campaign-toolbar" style="margin-bottom:0;">
+                <h2>📈 14-Day Automation Analytics & Reliability</h2>
+                <div class="toolbar-controls">
+                    <button class="ctl-btn" onclick="loadAnalytics()">🔄 Refresh</button>
+                    <button class="ctl-btn" onclick="window.location.href='/api/export?format=csv'">⬇️ Export CSV</button>
+                    <button class="ctl-btn" onclick="window.location.href='/api/export?format=html'">📄 Export HTML</button>
+                </div>
+            </div>
+            <div class="analytics-kpis" id="analytics-kpis">
+                <div class="analytics-card"><div class="stat-value" id="an-avg" style="color:var(--green);">—</div><div class="stat-label">14-Day Avg Pass Rate</div></div>
+                <div class="analytics-card"><div class="stat-value" id="an-leads" style="color:var(--cyan);">—</div><div class="stat-label">Verified Leads Logged</div></div>
+                <div class="analytics-card"><div class="stat-value" id="an-perfect" style="color:var(--purple);">—</div><div class="stat-label">100% Stable Campaigns</div></div>
+                <div class="analytics-card"><div class="stat-value" id="an-cdb" style="color:var(--amber);">—</div><div class="stat-label">Dual-API (CAKE + CDB)</div></div>
+            </div>
+            <div class="analytics-card">
+                <div style="font-size:14px;font-weight:700;margin-bottom:4px;">Daily Campaign Pass Trend (Master Google Sheet Live Data)</div>
+                <div style="font-size:11.5px;color:var(--text-muted);">Each bar shows verified active campaigns out of 27 per day</div>
+                <div class="chart-bars" id="analytics-bars">Loading trend chart...</div>
+            </div>
+            <div class="analytics-card">
+                <div style="font-size:14px;font-weight:700;margin-bottom:4px;">Per-Campaign 14-Day Reliability Breakdown (All 27 URLs)</div>
+                <div class="rel-grid" id="analytics-rel-grid">Loading campaign breakdown...</div>
+            </div>
+        </div>
     </div>
 
     <script>
@@ -707,6 +950,7 @@
                 .replace(/^###\s+(.*)$/gm, '<div style="font-size:15px;font-weight:700;color:var(--cyan);margin:8px 0 6px;">$1</div>')
                 .replace(/^##\s+(.*)$/gm, '<div style="font-size:16px;font-weight:800;color:var(--text);margin:10px 0 6px;">$1</div>')
                 .replace(/^#\s+(.*)$/gm, '<div style="font-size:17px;font-weight:800;color:var(--text);margin:10px 0 8px;">$1</div>')
+                .replace(/\[([^\]]+)\]\((\/api\/export[^\)]+)\)/g, '<a href="$2" style="display:inline-block;margin:4px 0;padding:6px 12px;background:rgba(6,182,212,0.16);border:1px solid rgba(6,182,212,0.4);border-radius:8px;color:var(--cyan);text-decoration:none;font-weight:600;">$1</a>')
                 .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
                 .replace(/\*(.*?)\*/g, '<i>$1</i>')
                 .replace(/`(.*?)`/g, '<code style="background:rgba(6,182,212,0.15);padding:2px 6px;border-radius:4px;font-size:12px;color:var(--cyan);">$1</code>')
@@ -852,12 +1096,97 @@
                         <div class="campaign-meta">API: <b style="color:${apiColor};">${c.apiStatus || 'PENDING'}</b> &nbsp;|&nbsp; Time: <b style="color:var(--text);">${c.duration || '—'}</b></div>
                         <div class="campaign-meta">Last Run: ${c.date && c.date !== 'N/A' ? c.date + ' · ' : ''}${c.lastRunTime}</div>
                         ${errorHtml}
-                        <span class="campaign-badge ${badgeClass}">${statusText}</span>
+                        <div class="card-footer-row">
+                            <span class="campaign-badge ${badgeClass}" style="margin-top:0;">${statusText}</span>
+                            <div class="card-actions">
+                                <button class="btn-card-run" onclick="runCampaignFromMonitor('${c.id}', '${c.name.replace(/'/g, '')}')">▶ Run</button>
+                                <button class="btn-card-diag" title="Root-Cause Diagnosis" onclick="diagnoseFromMonitor('${c.id}')">🩺</button>
+                            </div>
+                        </div>
                     `;
                     grid.appendChild(card);
                 });
             } catch (e) {
                 document.getElementById('campaign-grid').innerHTML = '<div style="color:var(--red);">Failed to load campaigns.</div>';
+            }
+        }
+
+        async function runCampaignFromMonitor(campaignId, campaignName) {
+            const device = document.getElementById('monitor-device')?.value || 'mac';
+            const mode = document.getElementById('monitor-mode')?.value || 'headed';
+            showView('chat');
+            try {
+                const res = await fetch('/api/run-campaign', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ campaignId, device, headed: mode === 'headed' })
+                });
+                const data = await res.json();
+                if (data.ok) {
+                    const hRes = await fetch(`/api/history?since=${lastSeenMsgId}`);
+                    const hData = await hRes.json();
+                    (hData.history || []).forEach(item => appendHistoryItem(item));
+                    updateRunningSubtitle(data.runningJobs || 1);
+                    startJobPolling();
+                }
+            } catch (e) {
+                console.error('One-click launch error:', e);
+            }
+        }
+
+        function diagnoseFromMonitor(campaignId) {
+            showView('chat');
+            quickSend(`diagnose ${campaignId}`);
+        }
+
+        // ===== LOAD 14-DAY ANALYTICS =====
+        async function loadAnalytics() {
+            try {
+                const res = await fetch('/api/analytics?days=14');
+                const data = await res.json();
+                document.getElementById('an-avg').textContent = `${data.avgPassRate}%`;
+                document.getElementById('an-leads').textContent = data.totalVerifiedLeads;
+                document.getElementById('an-perfect').textContent = `${data.perfectCampaigns} / ${data.totalCampaigns}`;
+                document.getElementById('an-cdb').textContent = `${data.cdbEnabledCount} CDB / ${data.cakeOnlyCount} CAKE`;
+
+                const barsEl = document.getElementById('analytics-bars');
+                barsEl.innerHTML = '';
+                (data.dailyTrend || []).forEach(d => {
+                    const pct = Math.max(8, Math.round(d.rate));
+                    const color = d.missing === 0 ? 'linear-gradient(to top, #059669, #34d399)' : 'linear-gradient(to top, #d97706, #fbbf24)';
+                    const shortDate = d.date.slice(5); // MM-DD
+                    const col = document.createElement('div');
+                    col.className = 'chart-col';
+                    col.title = `${d.date}: ${d.passed}/${d.total} Passed (${d.rate}%) | ${d.totalRows} total rows`;
+                    col.innerHTML = `
+                        <div class="chart-val">${d.passed}/${d.total}</div>
+                        <div class="chart-bar-wrap">
+                            <div class="chart-bar-fill" style="height:${pct}%;background:${color};"></div>
+                        </div>
+                        <div class="chart-date">${shortDate}</div>
+                    `;
+                    barsEl.appendChild(col);
+                });
+
+                const relEl = document.getElementById('analytics-rel-grid');
+                relEl.innerHTML = '';
+                (data.perCampaign || []).forEach(c => {
+                    const barColor = c.rate === 100 ? 'var(--green)' : c.rate >= 80 ? 'var(--amber)' : 'var(--red)';
+                    const apiTag = c.skipSecondApi ? 'CAKE' : 'CAKE + CDB';
+                    const div = document.createElement('div');
+                    div.className = 'rel-item';
+                    div.innerHTML = `
+                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+                            <b>${c.name}</b>
+                            <span style="color:${barColor};font-weight:700;">${c.rate}%</span>
+                        </div>
+                        <div style="font-size:10.5px;color:var(--text-muted);margin-top:2px;">${c.passedDays}/${c.totalDays} days · ${apiTag}</div>
+                        <div class="rel-bar-bg"><div class="rel-bar-fg" style="width:${c.rate}%;background:${barColor};"></div></div>
+                    `;
+                    relEl.appendChild(div);
+                });
+            } catch (e) {
+                document.getElementById('analytics-bars').innerHTML = '<div style="color:var(--red);">Failed to load analytics.</div>';
             }
         }
 
@@ -903,11 +1232,112 @@
 
             document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
             const navItems = document.querySelectorAll('.nav-item');
-            const idx = viewName === 'chat' ? 0 : viewName === 'campaigns' ? 1 : 2;
-            navItems[idx].classList.add('active');
+            const viewMap = { chat: 0, campaigns: 1, logs: 2, analytics: 3 };
+            const idx = viewMap[viewName] ?? 0;
+            if (navItems[idx]) navItems[idx].classList.add('active');
 
             if (viewName === 'campaigns') loadCampaigns();
             if (viewName === 'logs') loadLogs('all');
+            if (viewName === 'analytics') loadAnalytics();
+        }
+
+        // ===== MULTI-LANGUAGE VOICE COMMAND INPUT & OPTIONAL VOICE REPLY =====
+        let recognition = null;
+        let isRecording = false;
+        let voiceReplyEnabled = false;
+
+        function saveVoiceLang() {
+            const sel = document.getElementById('voice-lang');
+            if (sel) localStorage.setItem('flm_voice_lang', sel.value);
+        }
+
+        function toggleVoiceReply() {
+            voiceReplyEnabled = !voiceReplyEnabled;
+            const btn = document.getElementById('tts-toggle-btn');
+            if (btn) {
+                btn.textContent = voiceReplyEnabled ? '🔊 Voice Reply: ON' : '🔇 Voice Reply: OFF';
+                btn.style.color = voiceReplyEnabled ? 'var(--cyan)' : 'var(--text-muted)';
+                btn.style.borderColor = voiceReplyEnabled ? 'rgba(6,182,212,0.4)' : 'var(--card-border)';
+            }
+            if (!voiceReplyEnabled && window.speechSynthesis) window.speechSynthesis.cancel();
+        }
+
+        function speakTextIfEnabled(rawText) {
+            if (!voiceReplyEnabled || !window.speechSynthesis) return;
+            try {
+                window.speechSynthesis.cancel();
+                const plain = rawText
+                    .replace(/[#*`_\[\]\(\)]/g, ' ')
+                    .replace(/https?:\/\/\S+/g, '')
+                    .replace(/\s+/g, ' ')
+                    .trim()
+                    .slice(0, 320);
+                if (!plain) return;
+                const utter = new SpeechSynthesisUtterance(plain);
+                utter.lang = document.getElementById('voice-lang')?.value || 'en-IN';
+                utter.rate = 1.02;
+                window.speechSynthesis.speak(utter);
+            } catch (e) {}
+        }
+
+        function toggleVoiceInput() {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) {
+                alert('Voice input requires Chrome / Edge browser with microphone access.');
+                return;
+            }
+            const micBtn = document.getElementById('mic-btn');
+            const input = document.getElementById('user-input');
+
+            if (isRecording && recognition) {
+                recognition.stop();
+                return;
+            }
+
+            recognition = new SpeechRecognition();
+            recognition.lang = document.getElementById('voice-lang')?.value || 'en-IN';
+            recognition.interimResults = true;
+            recognition.continuous = false;
+            recognition.maxAlternatives = 1;
+
+            let finalTranscript = '';
+
+            recognition.onstart = () => {
+                isRecording = true;
+                micBtn.classList.add('btn-mic-recording');
+                micBtn.textContent = '⏹️';
+                input.placeholder = `🎙️ Listening (${recognition.lang})... Speak now!`;
+            };
+
+            recognition.onresult = (event) => {
+                let interim = '';
+                for (let i = event.resultIndex; i < event.results.length; i++) {
+                    const txt = event.results[i][0].transcript;
+                    if (event.results[i].isFinal) finalTranscript += txt + ' ';
+                    else interim += txt;
+                }
+                input.value = (finalTranscript + interim).trim();
+            };
+
+            recognition.onerror = (event) => {
+                console.warn('Voice input error:', event.error);
+                isRecording = false;
+                micBtn.classList.remove('btn-mic-recording');
+                micBtn.textContent = '🎙️';
+                input.placeholder = 'Ask or speak to FLM Agent in any language...';
+            };
+
+            recognition.onend = () => {
+                isRecording = false;
+                micBtn.classList.remove('btn-mic-recording');
+                micBtn.textContent = '🎙️';
+                input.placeholder = 'Ask or speak to FLM Agent in any language...';
+                if (input.value.trim()) {
+                    sendMessage();
+                }
+            };
+
+            recognition.start();
         }
 
         // ===== IMAGE HANDLING =====
@@ -987,6 +1417,7 @@
                 agentMsg.className = 'message msg-agent';
                 agentMsg.innerHTML = renderMarkdown(data.response);
                 messages.appendChild(agentMsg);
+                speakTextIfEnabled(data.response);
 
                 if (data.msgId && data.msgId > lastSeenMsgId) lastSeenMsgId = data.msgId;
                 if (data.runningJobs > 0 || data.launchedJob) {
@@ -1009,6 +1440,9 @@
 
         // ===== INIT =====
         window.onload = () => {
+            const savedLang = localStorage.getItem('flm_voice_lang');
+            const sel = document.getElementById('voice-lang');
+            if (savedLang && sel) sel.value = savedLang;
             loadStats();
             loadHistory();
         };

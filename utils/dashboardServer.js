@@ -5,6 +5,7 @@ const url = require('url');
 const os = require('os');
 const { exec } = require('child_process');
 const liveSheetSync = require('./liveSheetSync');
+const agentTools = require('./agentTools');
 const { parseRunDeviceProfile } = require('./deviceParser');
 require('dotenv').config();
 
@@ -493,6 +494,148 @@ const server = http.createServer(async (req, res) => {
         const logs = await getRecentLogs(filter);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ logs }));
+        return;
+    }
+
+    // ===== API: GET 14-DAY ANALYTICS =====
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/analytics') {
+        try {
+            const days = Math.min(30, Math.max(3, parseInt(parsedUrl.query.days || '14', 10) || 14));
+            const analytics = await agentTools.buildAnalyticsPayload(days);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(analytics));
+        } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: err.message }));
+        }
+        return;
+    }
+
+    // ===== API: EXPORT REPORT (CSV or Printable HTML) =====
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/export') {
+        try {
+            const dateParam = parsedUrl.query.date || null;
+            const format = (parsedUrl.query.format || 'csv').toLowerCase();
+            const report = await liveSheetSync.getReportForDate(dateParam, false);
+            const safeDate = (report.date || 'latest').replace(/[^0-9-]/g, '');
+
+            if (format === 'html') {
+                const html = agentTools.generateHtmlReport(report);
+                res.writeHead(200, {
+                    'Content-Type': 'text/html; charset=utf-8',
+                    'Content-Disposition': `attachment; filename="FLM_Report_${safeDate}.html"`
+                });
+                res.end(html);
+            } else {
+                const csv = agentTools.generateCsvReport(report);
+                res.writeHead(200, {
+                    'Content-Type': 'text/csv; charset=utf-8',
+                    'Content-Disposition': `attachment; filename="FLM_Report_${safeDate}.csv"`
+                });
+                res.end(csv);
+            }
+        } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: err.message }));
+        }
+        return;
+    }
+
+    // ===== API: ONE-CLICK RUN CAMPAIGN (From Campaign Monitor Cards) =====
+    if (req.method === 'POST' && parsedUrl.pathname === '/api/run-campaign') {
+        let body = '';
+        req.on('data', chunk => { body += chunk.toString(); });
+        req.on('end', async () => {
+            try {
+                const data = JSON.parse(body || '{}');
+                const campaignId = (data.campaignId || '').trim();
+                const deviceChoice = (data.device || 'mac').trim();
+                const isHeaded = data.headed !== false;
+
+                let campaigns = [];
+                try {
+                    campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8'))
+                        .filter(c => !c.disabled);
+                } catch (e) {}
+
+                const targetCampaign = campaigns.find(c => c.id === campaignId);
+                if (!targetCampaign) {
+                    res.writeHead(404, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: `Campaign "${campaignId}" not found` }));
+                    return;
+                }
+
+                const syntheticPrompt = `run ${targetCampaign.id} ${isHeaded ? 'headed' : 'headless'} ${deviceChoice}`;
+                const profile = parseRunDeviceProfile(syntheticPrompt);
+                const modeFlag = profile.isHeaded ? '--headed' : '--headless';
+                const nodeBin = `"${process.execPath}"`;
+
+                saveHistory({ role: 'user', message: `[Campaign Monitor] ${syntheticPrompt}`, timestamp: new Date().toLocaleTimeString() });
+                const launchText = `🚀 **Launching ${targetCampaign.name} (One-Click Monitor Run)!**\n\n` +
+                    `- **Mode:** ${profile.isHeaded ? 'Headed (Visible Real-Device Frame)' : 'Headless (Silent)'}\n` +
+                    `- **Device Profile:** ${profile.deviceDesc}\n` +
+                    `- **Target Sheet:** ${targetCampaign.sheet}\n` +
+                    `- **URL:** ${targetCampaign.url}\n\n` +
+                    `Running now — full Lead ID, API Status, Sheet row, and duration will appear automatically once finished!`;
+                const savedAgent = saveHistory({ role: 'agent', message: launchText, timestamp: new Date().toLocaleTimeString() });
+
+                // Spawn background run with full Wayland XAUTHORITY support + auto-report + failure screenshot
+                activeRunsCount++;
+                const startTime = Date.now();
+                let outBuf = '';
+                let errBuf = '';
+                let resolvedXauth = process.env.XAUTHORITY || '';
+                if (!resolvedXauth || !fs.existsSync(resolvedXauth)) {
+                    try {
+                        const runDir = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid ? process.getuid() : 1000}`;
+                        const match = fs.readdirSync(runDir).find(f => f.startsWith('.mutter-Xwaylandauth.'));
+                        if (match) resolvedXauth = path.join(runDir, match);
+                    } catch (e) {}
+                }
+                const env = {
+                    ...process.env,
+                    HEADLESS: profile.isHeaded ? 'false' : 'true',
+                    DISPLAY: process.env.DISPLAY || ':0',
+                    ...(resolvedXauth ? { XAUTHORITY: resolvedXauth } : {}),
+                    PROCESS_LABEL: profile.label,
+                    PROCESS_BROWSER: profile.requestedBrowser
+                };
+                const cmd = `${nodeBin} run-master.js --campaign "${targetCampaign.id}" --viewport "${profile.viewport}" ${modeFlag}`;
+                const label = `${targetCampaign.id}:${profile.viewport}`;
+                console.log(`🚀 [Monitor One-Click Exec] Launching (${label} | ${profile.deviceDesc}): ${cmd}`);
+
+                const child = exec(cmd, { cwd: PROJECT_ROOT, env, maxBuffer: 15 * 1024 * 1024 });
+                child.stdout?.on('data', d => { outBuf += d; process.stdout.write(`[${label}] ${d}`); });
+                child.stderr?.on('data', d => { errBuf += d; process.stderr.write(`[${label} ERR] ${d}`); });
+                child.on('exit', code => {
+                    activeRunsCount = Math.max(0, activeRunsCount - 1);
+                    const durationSec = ((Date.now() - startTime) / 1000).toFixed(1);
+                    liveSheetSync.clearCache();
+                    const summaryMsg = buildExecutionCompletionReport(
+                        outBuf, errBuf, code, durationSec, targetCampaign, profile.viewport, false, profile
+                    );
+                    let failImgDataUri = null;
+                    if (code !== 0) {
+                        const shotCandidates = [
+                            path.join(PROJECT_ROOT, 'traces', `FAILURE_${targetCampaign.id}_${profile.viewport}.png`),
+                            path.join(PROJECT_ROOT, 'traces', `FAILURE_${targetCampaign.id}_${profile.viewport}_attempt_3.png`),
+                            path.join(PROJECT_ROOT, 'traces', `FAILURE_${targetCampaign.id}_${profile.viewport}_attempt_1.png`)
+                        ];
+                        const foundShot = shotCandidates.find(p => fs.existsSync(p));
+                        if (foundShot) {
+                            try { failImgDataUri = `data:image/png;base64,${fs.readFileSync(foundShot).toString('base64')}`; } catch (e) {}
+                        }
+                    }
+                    saveHistory({ role: 'agent', message: summaryMsg, image: failImgDataUri, timestamp: new Date().toLocaleTimeString() });
+                });
+
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: true, launched: targetCampaign.name, device: profile.deviceDesc, msgId: savedAgent.id, runningJobs: activeRunsCount }));
+            } catch (err) {
+                res.writeHead(500, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: err.message }));
+            }
+        });
         return;
     }
 
