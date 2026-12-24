@@ -549,10 +549,21 @@ const server = http.createServer(async (req, res) => {
                         const startTime = Date.now();
                         let outBuf = '';
                         let errBuf = '';
+                        // Auto-resolve GNOME Wayland XAUTHORITY if running as a background systemd user service
+                        let resolvedXauth = process.env.XAUTHORITY || '';
+                        if (!resolvedXauth || !fs.existsSync(resolvedXauth)) {
+                            try {
+                                const runDir = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid ? process.getuid() : 1000}`;
+                                const match = fs.readdirSync(runDir).find(f => f.startsWith('.mutter-Xwaylandauth.'));
+                                if (match) resolvedXauth = path.join(runDir, match);
+                            } catch (e) {}
+                        }
+
                         const env = {
                             ...process.env,
                             HEADLESS: customProfile.isHeaded ? 'false' : 'true',
                             DISPLAY: process.env.DISPLAY || ':0',
+                            ...(resolvedXauth ? { XAUTHORITY: resolvedXauth } : {}),
                             PROCESS_LABEL: customProfile.label,
                             PROCESS_BROWSER: customProfile.requestedBrowser
                         };
