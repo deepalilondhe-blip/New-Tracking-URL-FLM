@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const liveSheetSync = require('./liveSheetSync');
 const agentTools = require('./agentTools');
+const monthlyReport = require('./monthlyReport');
 const { parseRunDeviceProfile } = require('./deviceParser');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
@@ -506,6 +507,49 @@ class AIAgent {
                     `- [⬇️ Download Printable HTML Report (${report.date})](/api/export?date=${qDate}&format=html)`;
             } catch (e) {
                 return `⚠️ **Export Error:** ${e.message}`;
+            }
+        }
+
+        // Tool 8B: Monthly Executive Summary Report & Monthly Email Dispatch (ZERO AI fluff!)
+        const isMonthlyQuery = /\b(monthly\s*(?:report|summary|status|email|mail)|month\s*(?:end|summary|report)|full\s+month|last\s+month\s*(?:report|summary)|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(?:month\s+)?(?:monthly\s+)?(?:report|summary))\b/i.test(msg)
+            && !/\b\d{1,2}\b/.test(msg.replace(/\b20\d{2}\b/g, '')); // Exclude specific day-of-month queries like "Dec 23 report"
+
+        if (isMonthlyQuery) {
+            const wantsSendEmail = /\b(send|mail|email|forward|dispatch|pathav|bhej)\b/i.test(msg);
+            const targetYM = monthlyReport.resolveTargetMonth(prompt);
+
+            if (wantsSendEmail) {
+                try {
+                    const recipients = agentTools.resolveEmailRecipients(prompt);
+                    const isAllTeam = /\b(all\s*team|everyone|entire\s*team|whole\s*team|sagle\s*team)\b/i.test(msg);
+                    let res;
+                    if (isAllTeam || recipients.length === 0) {
+                        if (!isAllTeam) {
+                            const names = agentTools.getFlmTeamDirectory().map(m => `\`${m.displayName}\``).join(', ');
+                            return `⚠️ **Specify Recipient for Monthly Email:** Say e.g. \`send monthly report to me\`, \`send monthly report to Apexa\`, or \`send monthly report to all team\`.\n\n**Team:** ${names}`;
+                        }
+                        res = await monthlyReport.sendMonthlyReportEmail({ yearMonth: targetYM });
+                    } else {
+                        res = await monthlyReport.sendMonthlyReportEmail({ yearMonth: targetYM, toOverride: recipients });
+                    }
+                    return `### 📧 Monthly Executive Report Sent!\n\n` +
+                        `- **Month:** \`${res.monthLabel}\`\n` +
+                        `- **From:** \`${res.from}\`\n` +
+                        `- **To:** \`${res.to}\`${res.cc ? `\n- **CC:** \`${res.cc}\`` : ''}\n` +
+                        `- **Subject:** \`${res.subject}\`\n` +
+                        `- **Summary:** \`${res.activeDays}\` active days | \`${res.totalLeads.toLocaleString()}\` verified leads | \`${res.overallUptime.toFixed(1)}%\` uptime\n` +
+                        `- **Attachment:** \`${res.attachment}\`\n` +
+                        `- **Status:** ✅ Delivered cleanly via SMTP!`;
+                } catch (e) {
+                    return `⚠️ **Monthly Email Dispatch Failed:** ${e.message}`;
+                }
+            } else {
+                try {
+                    const data = await monthlyReport.buildMonthlyReportData(targetYM);
+                    return monthlyReport.renderMonthlyChatSummary(data);
+                } catch (e) {
+                    return `⚠️ **Monthly Report Error:** ${e.message}`;
+                }
             }
         }
 

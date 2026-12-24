@@ -6,6 +6,7 @@ const os = require('os');
 const { exec } = require('child_process');
 const liveSheetSync = require('./liveSheetSync');
 const agentTools = require('./agentTools');
+const monthlyReport = require('./monthlyReport');
 const { parseRunDeviceProfile } = require('./deviceParser');
 require('dotenv').config();
 
@@ -662,6 +663,40 @@ const server = http.createServer(async (req, res) => {
                     'Content-Disposition': `attachment; filename="FLM_Report_${safeDate}.csv"`
                 });
                 res.end(csv);
+            }
+        } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: err.message }));
+        }
+        return;
+    }
+
+    // ===== API: MONTHLY REPORT PREVIEW / DOWNLOAD (HTML Preview, HTML File, or CSV) =====
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/export-monthly') {
+        try {
+            const monthParam = parsedUrl.query.month || null;
+            const format = (parsedUrl.query.format || 'preview').toLowerCase();
+            const data = await monthlyReport.buildMonthlyReportData(monthParam);
+            const safeName = data.monthLabel.replace(/\s+/g, '_');
+
+            if (format === 'csv') {
+                const csv = monthlyReport.renderMonthlyCsv(data);
+                res.writeHead(200, {
+                    'Content-Type': 'text/csv; charset=utf-8',
+                    'Content-Disposition': `attachment; filename="FLM_Monthly_Report_${safeName}.csv"`
+                });
+                res.end(csv);
+            } else if (format === 'html') {
+                const html = monthlyReport.renderMonthlyHtmlEmail(data);
+                res.writeHead(200, {
+                    'Content-Type': 'text/html; charset=utf-8',
+                    'Content-Disposition': `attachment; filename="FLM_Monthly_Report_${safeName}.html"`
+                });
+                res.end(html);
+            } else {
+                const html = monthlyReport.renderMonthlyHtmlEmail(data);
+                res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+                res.end(html);
             }
         } catch (err) {
             res.writeHead(500, { 'Content-Type': 'application/json' });

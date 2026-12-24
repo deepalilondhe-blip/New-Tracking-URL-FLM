@@ -979,6 +979,7 @@
 
             <div class="quick-actions">
                 <div class="chip" onclick="quickSend('What is the status?')">📊 Status</div>
+                <div class="chip" onclick="quickSend('monthly report')">📅 Monthly Report</div>
                 <div class="chip" onclick="quickSend('compare yesterday vs today')">⚖️ Compare 2 Days</div>
                 <div class="chip" onclick="quickSend('weekly summary')">📈 Weekly Health</div>
                 <div class="chip" onclick="quickSend('check health')">🩺 Ping 27 URLs</div>
@@ -1062,8 +1063,9 @@
                 <h2>📈 14-Day Automation Analytics & Reliability</h2>
                 <div class="toolbar-controls">
                     <button class="ctl-btn" onclick="loadAnalytics()">🔄 Refresh</button>
-                    <button class="ctl-btn" onclick="window.location.href='/api/export?format=csv'">⬇️ Export CSV</button>
-                    <button class="ctl-btn" onclick="window.location.href='/api/export?format=html'">📄 Export HTML</button>
+                    <button class="ctl-btn" onclick="window.open('/api/export-monthly?format=preview','_blank')">📅 Monthly Preview</button>
+                    <button class="ctl-btn" onclick="window.location.href='/api/export-monthly?format=csv'">⬇️ Monthly CSV</button>
+                    <button class="ctl-btn" onclick="window.location.href='/api/export?format=csv'">⬇️ Daily CSV</button>
                 </div>
             </div>
             <div class="analytics-kpis" id="analytics-kpis">
@@ -1091,7 +1093,10 @@
                 .replace(/^###\s+(.*)$/gm, '<div style="font-size:15px;font-weight:700;color:var(--cyan);margin:8px 0 6px;">$1</div>')
                 .replace(/^##\s+(.*)$/gm, '<div style="font-size:16px;font-weight:800;color:var(--text);margin:10px 0 6px;">$1</div>')
                 .replace(/^#\s+(.*)$/gm, '<div style="font-size:17px;font-weight:800;color:var(--text);margin:10px 0 8px;">$1</div>')
-                .replace(/\[([^\]]+)\]\((\/api\/export[^\)]+)\)/g, '<a href="$2" style="display:inline-block;margin:4px 0;padding:6px 12px;background:rgba(6,182,212,0.16);border:1px solid rgba(6,182,212,0.4);border-radius:8px;color:var(--cyan);text-decoration:none;font-weight:600;">$1</a>')
+                .replace(/\[([^\]]+)\]\((\/api\/export[^\)]+)\)/g, (m, label, href) => {
+                    const targetAttr = href.includes('format=preview') ? ' target="_blank"' : '';
+                    return `<a href="${href}"${targetAttr} style="display:inline-block;margin:4px 6px 4px 0;padding:6px 12px;background:rgba(6,182,212,0.16);border:1px solid rgba(6,182,212,0.4);border-radius:8px;color:var(--cyan);text-decoration:none;font-weight:600;">${label}</a>`;
+                })
                 .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
                 .replace(/\*(.*?)\*/g, '<i>$1</i>')
                 .replace(/`(.*?)`/g, '<code style="background:rgba(6,182,212,0.15);padding:2px 6px;border-radius:4px;font-size:12px;color:var(--cyan);">$1</code>')
