@@ -104,6 +104,7 @@ async function buildMonthlyReportData(yearMonth = null) {
         try { domain = new URL(c.url).hostname; } catch (e) {}
 
         const passedDates = new Set();
+        const leadsPerDate = {};
         let totalLeads = 0;
         let cdbVerified = 0;
 
@@ -117,6 +118,7 @@ async function buildMonthlyReportData(yearMonth = null) {
             if (leadId && !/^(—|-|N\/A|INVALID|TEST|DUPLICATE|CKM)/i.test(leadId)) {
                 totalLeads++;
                 passedDates.add(dt.isoDate);
+                leadsPerDate[dt.isoDate] = (leadsPerDate[dt.isoDate] || 0) + 1;
                 globalActiveDates.add(dt.isoDate);
                 if (String(row[13] || '').toUpperCase() === 'TRUE' || (row[10] || '').trim()) {
                     cdbVerified++;
@@ -132,6 +134,7 @@ async function buildMonthlyReportData(yearMonth = null) {
             domain,
             totalLeads,
             passedDates,
+            leadsPerDate,
             cdbVerified
         });
     }
@@ -163,6 +166,7 @@ async function buildMonthlyReportData(yearMonth = null) {
             activeDays,
             missedDays: missedDates.length,
             missedDates,
+            leadsPerDate: c.leadsPerDate,
             uptimePct,
             status
         };
@@ -178,6 +182,7 @@ async function buildMonthlyReportData(yearMonth = null) {
         yearMonth: targetYM,
         monthLabel,
         dateRange: activeDays > 0 ? `${firstDate} to ${lastDate}` : monthLabel,
+        activeDates: sortedActiveDates,
         totalCampaigns: campaigns.length,
         activeDays,
         totalLeads: totalLeadsAll,
@@ -284,30 +289,57 @@ function renderMonthlyHtmlEmail(data) {
 }
 
 /**
- * Render clean Excel-ready CSV for the Monthly Summary Report
+ * Render clean Excel-ready Day-by-Day Monthly CSV (every single date of the month as its own column!)
  */
 function renderMonthlyCsv(data) {
     const esc = v => {
         const s = String(v == null ? '' : v);
         return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
-    const headers = ['Month', 'Campaign', 'Sheet Tab', 'Domain', 'Total Leads Verified', 'Days Passed', 'Active Days', 'Missed Days', 'Uptime %', 'Status', 'Missed Dates'];
+    const shortMon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const fmtDateHeader = (iso) => {
+        const parts = iso.split('-');
+        if (parts.length !== 3) return iso;
+        const mIdx = parseInt(parts[1], 10) - 1;
+        return `${parts[2]}-${shortMon[mIdx] || parts[1]}-${parts[0]}`;
+    };
+
+    const dates = data.activeDates || [];
+    const dateHeaders = dates.map(fmtDateHeader);
+    const headers = ['Campaign', 'Domain', 'Total Leads', 'Days Passed', 'Uptime %', 'Status', ...dateHeaders];
     const lines = [headers.map(esc).join(',')];
+
     for (const c of data.campaigns) {
+        const perDayCells = dates.map(d => {
+            const cnt = (c.leadsPerDate && c.leadsPerDate[d]) || 0;
+            return cnt > 0 ? `PASS (${cnt})` : 'FAIL';
+        });
         lines.push([
-            data.monthLabel,
             c.name,
-            c.sheet,
             c.domain,
             c.totalLeads,
-            c.daysPassed,
-            c.activeDays,
-            c.missedDays,
+            `${c.daysPassed} / ${c.activeDays}`,
             `${c.uptimePct.toFixed(1)}%`,
             c.status,
-            c.missedDates.join(' | ')
+            ...perDayCells
         ].map(esc).join(','));
     }
+
+    // Add bottom Daily Summary Totals row
+    const dailyTotalCells = dates.map(d => {
+        const passedOnDay = data.campaigns.filter(c => ((c.leadsPerDate && c.leadsPerDate[d]) || 0) > 0).length;
+        return `${passedOnDay}/${data.totalCampaigns} PASS`;
+    });
+    lines.push([
+        'TOTAL / SUMMARY',
+        data.dateRange,
+        data.totalLeads,
+        `${data.activeDays} Days`,
+        `${data.overallUptime.toFixed(1)}%`,
+        data.totalMissedCampDays === 0 ? 'HEALTHY' : `${data.totalMissedCampDays} MISSED`,
+        ...dailyTotalCells
+    ].map(esc).join(','));
+
     return lines.join('\r\n');
 }
 
