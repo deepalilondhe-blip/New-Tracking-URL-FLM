@@ -19,6 +19,129 @@ const PROJECT_ROOT = path.join(__dirname, '..');
 let chatHistory = [];
 let historySeq = 0;
 let activeRunsCount = 0;
+const activeJobsMap = new Map();
+let jobSeq = 0;
+
+/**
+ * Parse live stdout chunks into user-friendly step progress milestones
+ */
+function updateJobStepFromOutput(job, chunkText) {
+    if (!job || !chunkText) return;
+    const t = String(chunkText);
+    const rules = [
+        { rx: /Row appended successfully|Fast formatting/i, step: '📊 Appending to Google Sheet', pct: 95 },
+        { rx: /Fetching Second API|Second API Data retrieved/i, step: '📡 Verifying 2nd API (CDB)', pct: 88 },
+        { rx: /Fetching First API|First API Data retrieved/i, step: '📡 Verifying 1st API (CAKE)', pct: 80 },
+        { rx: /Extracted Lead ID|Lead captured|Final Thank You URL/i, step: '🎯 Lead ID Captured', pct: 72 },
+        { rx: /Submitting form|Waiting for final redirect/i, step: '📤 Submitting Lead & Redirecting', pct: 62 },
+        { rx: /Filling Contact Info|Filled First Name|Filled Email/i, step: '✍️ Entering Contact Details', pct: 50 },
+        { rx: /Starting multi-step form|Handling Debt|Slider/i, step: '📝 Filling Form & Debt Slider', pct: 35 },
+        { rx: /Navigating to:|Landed on URL/i, step: '🌐 Navigating to Tracking URL', pct: 20 },
+        { rx: /MASTER RUNNER: LAUNCHING|Campaign Execution Attempt/i, step: '🚀 Launching Real-Device Browser', pct: 10 }
+    ];
+    for (const r of rules) {
+        if (r.rx.test(t) && r.pct >= (job.percent || 0)) {
+            job.step = r.step;
+            job.percent = r.pct;
+            break;
+        }
+    }
+}
+
+function resolveWaylandXauth() {
+    let resolvedXauth = process.env.XAUTHORITY || '';
+    if (!resolvedXauth || !fs.existsSync(resolvedXauth)) {
+        try {
+            const runDir = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid ? process.getuid() : 1000}`;
+            const match = fs.readdirSync(runDir).find(f => f.startsWith('.mutter-Xwaylandauth.'));
+            if (match) resolvedXauth = path.join(runDir, match);
+        } catch (e) {}
+    }
+    return resolvedXauth;
+}
+
+/**
+ * Execute a single campaign (or full scheduler) with live step progress tracking,
+ * Wayland display support, auto-completion summary, and failure screenshot capture.
+ */
+function executeTrackedRun({ cmd, label, campaignObj, viewportName, isBatch = false, customProfile, queueIndex = 1, queueTotal = 1, postSummary = true }) {
+    return new Promise((resolve) => {
+        const jobId = ++jobSeq;
+        activeRunsCount++;
+        const startTime = Date.now();
+        const jobState = {
+            id: jobId,
+            name: campaignObj ? campaignObj.name : 'Full Suite Batch',
+            device: customProfile ? customProfile.label : 'Desktop',
+            step: '🚀 Launching Real-Device Browser',
+            percent: 8,
+            queueIndex,
+            queueTotal,
+            startedAt: startTime
+        };
+        activeJobsMap.set(jobId, jobState);
+
+        let outBuf = '';
+        let errBuf = '';
+        const resolvedXauth = resolveWaylandXauth();
+        const env = {
+            ...process.env,
+            HEADLESS: customProfile.isHeaded ? 'false' : 'true',
+            DISPLAY: process.env.DISPLAY || ':0',
+            ...(resolvedXauth ? { XAUTHORITY: resolvedXauth } : {}),
+            PROCESS_LABEL: customProfile.label,
+            PROCESS_BROWSER: customProfile.requestedBrowser
+        };
+
+        console.log(`🚀 [Dashboard Exec #${jobId}] Launching (${label} | ${customProfile.deviceDesc}): ${cmd}`);
+        const child = exec(cmd, { cwd: PROJECT_ROOT, env, maxBuffer: 15 * 1024 * 1024 });
+
+        child.stdout?.on('data', d => {
+            outBuf += d;
+            updateJobStepFromOutput(jobState, d);
+            process.stdout.write(`[${label}] ${d}`);
+        });
+        child.stderr?.on('data', d => {
+            errBuf += d;
+            process.stderr.write(`[${label} ERR] ${d}`);
+        });
+        child.on('exit', code => {
+            activeJobsMap.delete(jobId);
+            activeRunsCount = Math.max(0, activeRunsCount - 1);
+            const durationSec = ((Date.now() - startTime) / 1000).toFixed(1);
+            console.log(`🏁 [Dashboard Exec #${jobId}] ${label} finished with exit code ${code} in ${durationSec}s`);
+            liveSheetSync.clearCache();
+
+            const summaryMsg = buildExecutionCompletionReport(
+                outBuf, errBuf, code, durationSec, campaignObj, viewportName, isBatch, customProfile
+            );
+
+            let failImgDataUri = null;
+            if (code !== 0 && campaignObj && !isBatch) {
+                const shotCandidates = [
+                    path.join(PROJECT_ROOT, 'traces', `FAILURE_${campaignObj.id}_${viewportName}.png`),
+                    path.join(PROJECT_ROOT, 'traces', `FAILURE_${campaignObj.id}_${viewportName}_attempt_3.png`),
+                    path.join(PROJECT_ROOT, 'traces', `FAILURE_${campaignObj.id}_${viewportName}_attempt_1.png`)
+                ];
+                const foundShot = shotCandidates.find(p => fs.existsSync(p));
+                if (foundShot) {
+                    try { failImgDataUri = `data:image/png;base64,${fs.readFileSync(foundShot).toString('base64')}`; } catch (e) {}
+                }
+            }
+
+            if (postSummary) {
+                saveHistory({
+                    role: 'agent',
+                    message: summaryMsg,
+                    image: failImgDataUri,
+                    timestamp: new Date().toLocaleTimeString()
+                });
+            }
+
+            resolve({ code, durationSec, passed: code === 0, name: jobState.name });
+        });
+    });
+}
 
 if (fs.existsSync(HISTORY_FILE)) {
     try {
@@ -308,6 +431,7 @@ async function getCampaignStatuses(forceRefresh = false) {
             sheet: c.sheet,
             url: c.url,
             domain,
+            skipSecondApi: !!c.skipSecondApi,
             date: snap.date || 'N/A',
             todayRuns: lastRun ? (lastRun.runsOnDate || 1) : 0,
             passed: lastRun && lastRun.success ? 1 : 0,
@@ -461,12 +585,17 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    // ===== API: GET CHAT HISTORY (supports ?since=<id> for live completion polling) =====
+    // ===== API: GET CHAT HISTORY (supports ?since=<id> for live completion & step progress polling) =====
     if (req.method === 'GET' && parsedUrl.pathname === '/api/history') {
         const sinceId = parseInt(parsedUrl.query.since || '0', 10) || 0;
         const filtered = sinceId > 0 ? chatHistory.filter(m => (m.id || 0) > sinceId) : chatHistory;
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ history: filtered, runningJobs: activeRunsCount, latestId: historySeq }));
+        res.end(JSON.stringify({
+            history: filtered,
+            runningJobs: activeRunsCount,
+            activeJobs: Array.from(activeJobsMap.values()),
+            latestId: historySeq
+        }));
         return;
     }
 
@@ -578,59 +707,98 @@ const server = http.createServer(async (req, res) => {
                     `- **URL:** ${targetCampaign.url}\n\n` +
                     `Running now — full Lead ID, API Status, Sheet row, and duration will appear automatically once finished!`;
                 const savedAgent = saveHistory({ role: 'agent', message: launchText, timestamp: new Date().toLocaleTimeString() });
-
-                // Spawn background run with full Wayland XAUTHORITY support + auto-report + failure screenshot
-                activeRunsCount++;
-                const startTime = Date.now();
-                let outBuf = '';
-                let errBuf = '';
-                let resolvedXauth = process.env.XAUTHORITY || '';
-                if (!resolvedXauth || !fs.existsSync(resolvedXauth)) {
-                    try {
-                        const runDir = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid ? process.getuid() : 1000}`;
-                        const match = fs.readdirSync(runDir).find(f => f.startsWith('.mutter-Xwaylandauth.'));
-                        if (match) resolvedXauth = path.join(runDir, match);
-                    } catch (e) {}
-                }
-                const env = {
-                    ...process.env,
-                    HEADLESS: profile.isHeaded ? 'false' : 'true',
-                    DISPLAY: process.env.DISPLAY || ':0',
-                    ...(resolvedXauth ? { XAUTHORITY: resolvedXauth } : {}),
-                    PROCESS_LABEL: profile.label,
-                    PROCESS_BROWSER: profile.requestedBrowser
-                };
                 const cmd = `${nodeBin} run-master.js --campaign "${targetCampaign.id}" --viewport "${profile.viewport}" ${modeFlag}`;
-                const label = `${targetCampaign.id}:${profile.viewport}`;
-                console.log(`🚀 [Monitor One-Click Exec] Launching (${label} | ${profile.deviceDesc}): ${cmd}`);
-
-                const child = exec(cmd, { cwd: PROJECT_ROOT, env, maxBuffer: 15 * 1024 * 1024 });
-                child.stdout?.on('data', d => { outBuf += d; process.stdout.write(`[${label}] ${d}`); });
-                child.stderr?.on('data', d => { errBuf += d; process.stderr.write(`[${label} ERR] ${d}`); });
-                child.on('exit', code => {
-                    activeRunsCount = Math.max(0, activeRunsCount - 1);
-                    const durationSec = ((Date.now() - startTime) / 1000).toFixed(1);
-                    liveSheetSync.clearCache();
-                    const summaryMsg = buildExecutionCompletionReport(
-                        outBuf, errBuf, code, durationSec, targetCampaign, profile.viewport, false, profile
-                    );
-                    let failImgDataUri = null;
-                    if (code !== 0) {
-                        const shotCandidates = [
-                            path.join(PROJECT_ROOT, 'traces', `FAILURE_${targetCampaign.id}_${profile.viewport}.png`),
-                            path.join(PROJECT_ROOT, 'traces', `FAILURE_${targetCampaign.id}_${profile.viewport}_attempt_3.png`),
-                            path.join(PROJECT_ROOT, 'traces', `FAILURE_${targetCampaign.id}_${profile.viewport}_attempt_1.png`)
-                        ];
-                        const foundShot = shotCandidates.find(p => fs.existsSync(p));
-                        if (foundShot) {
-                            try { failImgDataUri = `data:image/png;base64,${fs.readFileSync(foundShot).toString('base64')}`; } catch (e) {}
-                        }
-                    }
-                    saveHistory({ role: 'agent', message: summaryMsg, image: failImgDataUri, timestamp: new Date().toLocaleTimeString() });
+                executeTrackedRun({
+                    cmd,
+                    label: `${targetCampaign.id}:${profile.viewport}`,
+                    campaignObj: targetCampaign,
+                    viewportName: profile.viewport,
+                    isBatch: false,
+                    customProfile: profile
                 });
 
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ ok: true, launched: targetCampaign.name, device: profile.deviceDesc, msgId: savedAgent.id, runningJobs: activeRunsCount }));
+            } catch (err) {
+                res.writeHead(500, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: err.message }));
+            }
+        });
+        return;
+    }
+
+    // ===== API: MULTI-SELECT CUSTOM BATCH RUN (Sequential Queue) =====
+    if (req.method === 'POST' && parsedUrl.pathname === '/api/run-batch') {
+        let body = '';
+        req.on('data', chunk => { body += chunk.toString(); });
+        req.on('end', async () => {
+            try {
+                const data = JSON.parse(body || '{}');
+                const ids = Array.isArray(data.campaignIds) ? data.campaignIds : [];
+                const deviceChoice = (data.device || 'mac').trim();
+                const isHeaded = data.headed !== false;
+
+                let campaigns = [];
+                try {
+                    campaigns = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config', 'campaigns.json'), 'utf8'))
+                        .filter(c => !c.disabled);
+                } catch (e) {}
+
+                const selected = campaigns.filter(c => ids.includes(c.id));
+                if (selected.length === 0) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: 'No valid campaigns selected' }));
+                    return;
+                }
+
+                const profile = parseRunDeviceProfile(`run selected ${isHeaded ? 'headed' : 'headless'} ${deviceChoice}`);
+                const modeFlag = profile.isHeaded ? '--headed' : '--headless';
+                const nodeBin = `"${process.execPath}"`;
+
+                saveHistory({
+                    role: 'user',
+                    message: `[Custom Batch] Run ${selected.length} selected URLs (${selected.map(c => c.name).join(', ')}) on ${profile.label}`,
+                    timestamp: new Date().toLocaleTimeString()
+                });
+                const launchText = `🚀 **Starting Custom Batch (${selected.length} Selected Campaigns)!**\n\n` +
+                    `- **Campaigns:** ${selected.map(c => `\`${c.name}\``).join(', ')}\n` +
+                    `- **Mode:** ${profile.isHeaded ? 'Headed (Visible Real-Device Frame)' : 'Headless (Silent)'}\n` +
+                    `- **Device Profile:** ${profile.deviceDesc}\n\n` +
+                    `Running sequentially one-by-one — watch the live progress bar above and individual completion cards below!`;
+                const savedAgent = saveHistory({ role: 'agent', message: launchText, timestamp: new Date().toLocaleTimeString() });
+
+                // Run sequentially in background so windows stay clean and ordered
+                (async () => {
+                    const batchStart = Date.now();
+                    let passedCount = 0;
+                    let failedCount = 0;
+                    for (let i = 0; i < selected.length; i++) {
+                        const c = selected[i];
+                        const cmd = `${nodeBin} run-master.js --campaign "${c.id}" --viewport "${profile.viewport}" ${modeFlag}`;
+                        const resItem = await executeTrackedRun({
+                            cmd,
+                            label: `${c.id}:${profile.viewport}`,
+                            campaignObj: c,
+                            viewportName: profile.viewport,
+                            isBatch: false,
+                            customProfile: profile,
+                            queueIndex: i + 1,
+                            queueTotal: selected.length,
+                            postSummary: true
+                        });
+                        if (resItem.passed) passedCount++;
+                        else failedCount++;
+                    }
+                    const totalSecs = ((Date.now() - batchStart) / 1000).toFixed(1);
+                    saveHistory({
+                        role: 'agent',
+                        message: `🏁 **Custom Batch Completed (${selected.length} Campaigns)!**\n\n- **Passed:** \`${passedCount} / ${selected.length}\`\n- **Failed:** \`${failedCount}\`\n- **Device:** ${profile.deviceDesc}\n- **Total Duration:** \`${totalSecs}s\``,
+                        timestamp: new Date().toLocaleTimeString()
+                    });
+                })();
+
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: true, count: selected.length, msgId: savedAgent.id, runningJobs: Math.max(1, activeRunsCount) }));
             } catch (err) {
                 res.writeHead(500, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ error: err.message }));
@@ -688,73 +856,7 @@ const server = http.createServer(async (req, res) => {
 
                     const runBg = (cmd, label, campaignObj, viewportName, isBatch = false, customProfile = profile) => {
                         launchedJob = true;
-                        activeRunsCount++;
-                        const startTime = Date.now();
-                        let outBuf = '';
-                        let errBuf = '';
-                        // Auto-resolve GNOME Wayland XAUTHORITY if running as a background systemd user service
-                        let resolvedXauth = process.env.XAUTHORITY || '';
-                        if (!resolvedXauth || !fs.existsSync(resolvedXauth)) {
-                            try {
-                                const runDir = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid ? process.getuid() : 1000}`;
-                                const match = fs.readdirSync(runDir).find(f => f.startsWith('.mutter-Xwaylandauth.'));
-                                if (match) resolvedXauth = path.join(runDir, match);
-                            } catch (e) {}
-                        }
-
-                        const env = {
-                            ...process.env,
-                            HEADLESS: customProfile.isHeaded ? 'false' : 'true',
-                            DISPLAY: process.env.DISPLAY || ':0',
-                            ...(resolvedXauth ? { XAUTHORITY: resolvedXauth } : {}),
-                            PROCESS_LABEL: customProfile.label,
-                            PROCESS_BROWSER: customProfile.requestedBrowser
-                        };
-                        console.log(`🚀 [Dashboard Exec] Launching (${label} | ${customProfile.deviceDesc}): ${cmd}`);
-
-                        const child = exec(cmd, { cwd: PROJECT_ROOT, env, maxBuffer: 15 * 1024 * 1024 });
-                        child.stdout?.on('data', d => {
-                            outBuf += d;
-                            process.stdout.write(`[${label}] ${d}`);
-                        });
-                        child.stderr?.on('data', d => {
-                            errBuf += d;
-                            process.stderr.write(`[${label} ERR] ${d}`);
-                        });
-                        child.on('exit', code => {
-                            activeRunsCount = Math.max(0, activeRunsCount - 1);
-                            const durationSec = ((Date.now() - startTime) / 1000).toFixed(1);
-                            console.log(`🏁 [Dashboard Exec] ${label} finished with exit code ${code} in ${durationSec}s`);
-                            liveSheetSync.clearCache();
-
-                            const summaryMsg = buildExecutionCompletionReport(
-                                outBuf, errBuf, code, durationSec, campaignObj, viewportName, isBatch, customProfile
-                            );
-
-                            // Auto-attach failure screenshot directly in chat when a test run fails
-                            let failImgDataUri = null;
-                            if (code !== 0 && campaignObj && !isBatch) {
-                                const shotCandidates = [
-                                    path.join(PROJECT_ROOT, 'traces', `FAILURE_${campaignObj.id}_${viewportName}.png`),
-                                    path.join(PROJECT_ROOT, 'traces', `FAILURE_${campaignObj.id}_${viewportName}_attempt_3.png`),
-                                    path.join(PROJECT_ROOT, 'traces', `FAILURE_${campaignObj.id}_${viewportName}_attempt_1.png`)
-                                ];
-                                const foundShot = shotCandidates.find(p => fs.existsSync(p));
-                                if (foundShot) {
-                                    try {
-                                        const b64 = fs.readFileSync(foundShot).toString('base64');
-                                        failImgDataUri = `data:image/png;base64,${b64}`;
-                                    } catch (e) {}
-                                }
-                            }
-
-                            saveHistory({
-                                role: 'agent',
-                                message: summaryMsg,
-                                image: failImgDataUri,
-                                timestamp: new Date().toLocaleTimeString()
-                            });
-                        });
+                        executeTrackedRun({ cmd, label, campaignObj, viewportName, isBatch, customProfile });
                     };
 
                     if (targetCampaign) {
