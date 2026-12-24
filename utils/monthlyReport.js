@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { google } = require('googleapis');
 const nodemailer = require('nodemailer');
+const ExcelJS = require('exceljs');
 const { parseSheetDateTime } = require('./liveSheetSync');
 require('dotenv').config({ path: path.resolve(__dirname, '..', '.env') });
 
@@ -289,7 +290,7 @@ function renderMonthlyHtmlEmail(data) {
 }
 
 /**
- * Render clean Excel-ready Day-by-Day Monthly CSV (every single date of the month as its own column!)
+ * Render clean Excel-ready Day-by-Day Monthly CSV (clean PASS / FAIL without count clutter)
  */
 function renderMonthlyCsv(data) {
     const esc = v => {
@@ -306,15 +307,16 @@ function renderMonthlyCsv(data) {
 
     const dates = data.activeDates || [];
     const dateHeaders = dates.map(fmtDateHeader);
-    const headers = ['Campaign', 'Domain', 'Total Leads', 'Days Passed', 'Uptime %', 'Status', ...dateHeaders];
+    const headers = ['Sr.', 'Campaign', 'Domain', 'Total Leads', 'Days Passed', 'Uptime %', 'Status', ...dateHeaders];
     const lines = [headers.map(esc).join(',')];
 
-    for (const c of data.campaigns) {
+    data.campaigns.forEach((c, idx) => {
         const perDayCells = dates.map(d => {
             const cnt = (c.leadsPerDate && c.leadsPerDate[d]) || 0;
-            return cnt > 0 ? `PASS (${cnt})` : 'FAIL';
+            return cnt > 0 ? 'PASS' : 'FAIL';
         });
         lines.push([
+            idx + 1,
             c.name,
             c.domain,
             c.totalLeads,
@@ -323,15 +325,15 @@ function renderMonthlyCsv(data) {
             c.status,
             ...perDayCells
         ].map(esc).join(','));
-    }
+    });
 
-    // Add bottom Daily Summary Totals row
     const dailyTotalCells = dates.map(d => {
         const passedOnDay = data.campaigns.filter(c => ((c.leadsPerDate && c.leadsPerDate[d]) || 0) > 0).length;
         return `${passedOnDay}/${data.totalCampaigns} PASS`;
     });
     lines.push([
-        'TOTAL / SUMMARY',
+        '',
+        'TOTAL',
         data.dateRange,
         data.totalLeads,
         `${data.activeDays} Days`,
@@ -341,6 +343,204 @@ function renderMonthlyCsv(data) {
     ].map(esc).join(','));
 
     return lines.join('\r\n');
+}
+
+/**
+ * Render professionally styled Excel (.xlsx) Monthly Report with:
+ * - Navy title banner & executive KPI bar
+ * - Proper column widths, row spacing, borders, and center alignment
+ * - Color-coded PASS (soft green) / FAIL (soft red) cells under every single date column
+ * - Clickable domain links & frozen top headers + left campaign columns
+ */
+async function renderMonthlyExcelBuffer(data) {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'FLM Automation Suite';
+    workbook.created = new Date();
+
+    const shortMon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const fmtDateHeader = (iso) => {
+        const parts = iso.split('-');
+        if (parts.length !== 3) return iso;
+        const mIdx = parseInt(parts[1], 10) - 1;
+        return `${parts[2]}-${shortMon[mIdx] || parts[1]}-${parts[0]}`;
+    };
+
+    const dates = data.activeDates || [];
+    const dateHeaders = dates.map(fmtDateHeader);
+    const totalCols = 7 + dates.length;
+    const sheetTitle = `FLM ${data.monthLabel}`.slice(0, 31);
+
+    const ws = workbook.addWorksheet(sheetTitle, {
+        views: [{ state: 'frozen', xSplit: 3, ySplit: 4, showGridLines: true }]
+    });
+
+    const thinBorder = {
+        top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
+    };
+
+    // Row 1: Executive Title Banner
+    ws.mergeCells(1, 1, 1, totalCols);
+    const titleCell = ws.getCell(1, 1);
+    titleCell.value = `FLM AUTOMATION — MONTHLY EXECUTIVE SUMMARY (${data.monthLabel.toUpperCase()})`;
+    titleCell.font = { name: 'Times New Roman', size: 15, bold: true, color: { argb: 'FFFFFFFF' } };
+    titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+    titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    ws.getRow(1).height = 36;
+
+    // Row 2: KPI Strip
+    ws.mergeCells(2, 1, 2, totalCols);
+    const kpiCell = ws.getCell(2, 1);
+    kpiCell.value = `Active URLs: ${data.totalCampaigns}    |    Days Executed: ${data.activeDays}    |    Total Leads Verified: ${data.totalLeads.toLocaleString()}    |    Monthly Uptime: ${data.overallUptime.toFixed(1)}%    |    Missed Days: ${data.totalMissedCampDays}    |    Period: ${data.dateRange}`;
+    kpiCell.font = { name: 'Times New Roman', size: 11, bold: true, color: { argb: 'FF0F172A' } };
+    kpiCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+    kpiCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    kpiCell.border = { bottom: { style: 'medium', color: { argb: 'FF94A3B8' } } };
+    ws.getRow(2).height = 26;
+
+    // Row 3: Clean Visual Spacer Row
+    ws.getRow(3).height = 10;
+
+    // Row 4: Table Column Headers
+    const headers = ['Sr.', 'Campaign', 'Domain', 'Total Leads', 'Days Passed', 'Uptime %', 'Status', ...dateHeaders];
+    const headerRow = ws.getRow(4);
+    headerRow.height = 30;
+    headers.forEach((h, i) => {
+        const cell = headerRow.getCell(i + 1);
+        cell.value = h;
+        cell.font = { name: 'Times New Roman', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+        cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+        cell.border = thinBorder;
+    });
+
+    // Rows 5..31: Campaign Rows
+    data.campaigns.forEach((c, idx) => {
+        const rowNum = 5 + idx;
+        const row = ws.getRow(rowNum);
+        row.height = 24;
+        const zebraBg = idx % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF';
+
+        // 1. Sr.
+        const srCell = row.getCell(1);
+        srCell.value = idx + 1;
+        srCell.font = { name: 'Times New Roman', size: 11, color: { argb: 'FF475569' } };
+        srCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebraBg } };
+        srCell.alignment = { vertical: 'middle', horizontal: 'center' };
+        srCell.border = thinBorder;
+
+        // 2. Campaign Name
+        const nameCell = row.getCell(2);
+        nameCell.value = c.name;
+        nameCell.font = { name: 'Times New Roman', size: 11, bold: true, color: { argb: 'FF0F172A' } };
+        nameCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebraBg } };
+        nameCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+        nameCell.border = thinBorder;
+
+        // 3. Domain (Clickable Hyperlink)
+        const domCell = row.getCell(3);
+        domCell.value = { text: c.domain, hyperlink: c.url };
+        domCell.font = { name: 'Times New Roman', size: 11, underline: true, color: { argb: 'FF0284C7' } };
+        domCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebraBg } };
+        domCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+        domCell.border = thinBorder;
+
+        // 4. Total Leads
+        const leadsCell = row.getCell(4);
+        leadsCell.value = c.totalLeads;
+        leadsCell.font = { name: 'Times New Roman', size: 11, bold: true, color: { argb: 'FF0F172A' } };
+        leadsCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebraBg } };
+        leadsCell.alignment = { vertical: 'middle', horizontal: 'center' };
+        leadsCell.border = thinBorder;
+
+        // 5. Days Passed
+        const daysCell = row.getCell(5);
+        daysCell.value = `${c.daysPassed} / ${c.activeDays}`;
+        daysCell.font = { name: 'Times New Roman', size: 11, color: { argb: 'FF334155' } };
+        daysCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebraBg } };
+        daysCell.alignment = { vertical: 'middle', horizontal: 'center' };
+        daysCell.border = thinBorder;
+
+        // 6. Uptime %
+        const upCell = row.getCell(6);
+        upCell.value = `${c.uptimePct.toFixed(1)}%`;
+        upCell.font = { name: 'Times New Roman', size: 11, bold: true, color: { argb: c.uptimePct === 100 ? 'FF166534' : 'FFB45309' } };
+        upCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebraBg } };
+        upCell.alignment = { vertical: 'middle', horizontal: 'center' };
+        upCell.border = thinBorder;
+
+        // 7. Monthly Status Badge
+        const stCell = row.getCell(7);
+        stCell.value = c.status;
+        const stStyle = c.status === 'HEALTHY'
+            ? { bg: 'FFDCFCE7', fg: 'FF166534' }
+            : c.status === 'MONITOR'
+                ? { bg: 'FFFEF3C7', fg: 'FF92400E' }
+                : { bg: 'FFFEE2E2', fg: 'FF991B1B' };
+        stCell.font = { name: 'Times New Roman', size: 10.5, bold: true, color: { argb: stStyle.fg } };
+        stCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: stStyle.bg } };
+        stCell.alignment = { vertical: 'middle', horizontal: 'center' };
+        stCell.border = thinBorder;
+
+        // 8..N: Day-by-Day Clean PASS / FAIL Cells (NO unwanted count clutter!)
+        dates.forEach((d, dIdx) => {
+            const cnt = (c.leadsPerDate && c.leadsPerDate[d]) || 0;
+            const passed = cnt > 0;
+            const dCell = row.getCell(8 + dIdx);
+            dCell.value = passed ? 'PASS' : 'FAIL';
+            dCell.font = { name: 'Times New Roman', size: 10.5, bold: true, color: { argb: passed ? 'FF166534' : 'FF991B1B' } };
+            dCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: passed ? 'FFDCFCE7' : 'FFFEE2E2' } };
+            dCell.alignment = { vertical: 'middle', horizontal: 'center' };
+            dCell.border = thinBorder;
+        });
+    });
+
+    // Bottom Total / Summary Row
+    const totalRowNum = 5 + data.campaigns.length;
+    const totalRow = ws.getRow(totalRowNum);
+    totalRow.height = 28;
+    const summaryVals = [
+        '',
+        'TOTAL SUMMARY',
+        `${data.totalCampaigns} Active URLs`,
+        data.totalLeads,
+        `${data.activeDays} Days`,
+        `${data.overallUptime.toFixed(1)}%`,
+        data.totalMissedCampDays === 0 ? 'HEALTHY' : `${data.totalMissedCampDays} MISSED`,
+        ...dates.map(d => {
+            const passedOnDay = data.campaigns.filter(c => ((c.leadsPerDate && c.leadsPerDate[d]) || 0) > 0).length;
+            return `${passedOnDay}/${data.totalCampaigns}`;
+        })
+    ];
+    summaryVals.forEach((val, i) => {
+        const cell = totalRow.getCell(i + 1);
+        cell.value = val;
+        cell.font = { name: 'Times New Roman', size: 11, bold: true, color: { argb: 'FF0F172A' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+        cell.alignment = { vertical: 'middle', horizontal: (i === 1 || i === 2) ? 'left' : 'center', indent: (i === 1 || i === 2) ? 1 : 0 };
+        cell.border = {
+            top: { style: 'medium', color: { argb: 'FF475569' } },
+            left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+            bottom: { style: 'medium', color: { argb: 'FF475569' } },
+            right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
+        };
+    });
+
+    // Clean, spacious column widths (no cramped cells!)
+    ws.getColumn(1).width = 7;
+    ws.getColumn(2).width = 16;
+    ws.getColumn(3).width = 32;
+    ws.getColumn(4).width = 14;
+    ws.getColumn(5).width = 15;
+    ws.getColumn(6).width = 13;
+    ws.getColumn(7).width = 16;
+    for (let i = 0; i < dates.length; i++) {
+        ws.getColumn(8 + i).width = 14;
+    }
+
+    return await workbook.xlsx.writeBuffer();
 }
 
 /**
@@ -371,12 +571,12 @@ function renderMonthlyChatSummary(data) {
     });
 
     out += `\n[👁️ Preview Exact Monthly Email (HTML)](/api/export-monthly?month=${qMonth}&format=preview)\n`;
-    out += `[⬇️ Download Monthly CSV (Excel)](/api/export-monthly?month=${qMonth}&format=csv)`;
+    out += `[📊 Download Styled Excel Report (.xlsx)](/api/export-monthly?month=${qMonth}&format=xlsx)`;
     return out;
 }
 
 /**
- * Send the Monthly Executive Report Email (HTML + CSV Attachment) via configured SMTP
+ * Send the Monthly Executive Report Email (HTML + Styled .xlsx Excel Attachment) via configured SMTP
  */
 async function sendMonthlyReportEmail({ yearMonth = null, toOverride = null, ccOverride = null } = {}) {
     const user = (process.env.SMTP_USER || '').trim();
@@ -385,12 +585,16 @@ async function sendMonthlyReportEmail({ yearMonth = null, toOverride = null, ccO
 
     const data = await buildMonthlyReportData(yearMonth);
     const html = renderMonthlyHtmlEmail(data);
-    const csv = renderMonthlyCsv(data);
-    const safeFileName = `FLM_Monthly_Report_${data.monthLabel.replace(/\s+/g, '_')}.csv`;
+    const xlsxBuffer = await renderMonthlyExcelBuffer(data);
+    const safeFileName = `FLM_Monthly_Report_${data.monthLabel.replace(/\s+/g, '_')}.xlsx`;
 
-    // Save local copy for audit trail
+    // Save local copies for audit trail
     const previewPath = path.join(PROJECT_ROOT, 'logs', 'flm-monthly-report-latest.html');
-    try { fs.writeFileSync(previewPath, html, 'utf8'); } catch (e) {}
+    const xlsxPath = path.join(PROJECT_ROOT, 'logs', safeFileName);
+    try {
+        fs.writeFileSync(previewPath, html, 'utf8');
+        fs.writeFileSync(xlsxPath, xlsxBuffer);
+    } catch (e) {}
 
     const toList = toOverride
         ? (Array.isArray(toOverride) ? toOverride.join(', ') : String(toOverride))
@@ -416,8 +620,8 @@ async function sendMonthlyReportEmail({ yearMonth = null, toOverride = null, ccO
         attachments: [
             {
                 filename: safeFileName,
-                content: csv,
-                contentType: 'text/csv'
+                content: xlsxBuffer,
+                contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             }
         ]
     };
@@ -487,6 +691,7 @@ module.exports = {
     buildMonthlyReportData,
     renderMonthlyHtmlEmail,
     renderMonthlyCsv,
+    renderMonthlyExcelBuffer,
     renderMonthlyChatSummary,
     sendMonthlyReportEmail
 };

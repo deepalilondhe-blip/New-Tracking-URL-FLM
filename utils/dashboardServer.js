@@ -671,7 +671,7 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    // ===== API: MONTHLY REPORT PREVIEW / DOWNLOAD (HTML Preview, HTML File, or CSV) =====
+    // ===== API: MONTHLY REPORT PREVIEW / DOWNLOAD (Styled Excel .xlsx, HTML Preview, HTML File, or CSV) =====
     if (req.method === 'GET' && parsedUrl.pathname === '/api/export-monthly') {
         try {
             const monthParam = parsedUrl.query.month || null;
@@ -679,7 +679,14 @@ const server = http.createServer(async (req, res) => {
             const data = await monthlyReport.buildMonthlyReportData(monthParam);
             const safeName = data.monthLabel.replace(/\s+/g, '_');
 
-            if (format === 'csv') {
+            if (format === 'xlsx' || format === 'excel') {
+                const buf = await monthlyReport.renderMonthlyExcelBuffer(data);
+                res.writeHead(200, {
+                    'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    'Content-Disposition': `attachment; filename="FLM_Monthly_Report_${safeName}.xlsx"`
+                });
+                res.end(buf);
+            } else if (format === 'csv') {
                 const csv = monthlyReport.renderMonthlyCsv(data);
                 res.writeHead(200, {
                     'Content-Type': 'text/csv; charset=utf-8',
